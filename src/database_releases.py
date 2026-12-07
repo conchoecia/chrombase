@@ -49,6 +49,31 @@ def directory_lock(path, exclusive):
         os.close(fd)
 
 
+def archive_directory(path):
+    """Create each missing archive directory without granting write access to readers."""
+    if not path.parent.is_dir():
+        archive_directory(path.parent)
+    path.mkdir(mode=0o755, exist_ok=True)
+
+
+@contextmanager
+def archive_lock(store, write):
+    # The deployment chooses the writer via filesystem ownership, never a value
+    # supplied by an invoking account in a config file or environment variable.
+    if write:
+        info = store.stat()
+        if info.st_uid != os.geteuid():
+            raise PermissionError(
+                "Only the archive directory owner may change releases or pins."
+            )
+        if info.st_mode & 0o022:
+            raise PermissionError(
+                "The archive root must grant write access only to its owner."
+            )
+    with directory_lock(store, exclusive=write):
+        yield
+
+
 def lock_working_build():
     # Snakemake controller owns this descriptor until the process exits. Slurm
     # workers do not run controller hooks. No lock file is needed on the source.
@@ -154,7 +179,7 @@ def capture(path, scratch, store, cache, existing_name, rollback):
                 f"Source changed or archival copy verification failed: {path}"
             )
         scratch.chmod(0o444)
-        obj.parent.mkdir(exist_ok=True, parents=True)
+        archive_directory(obj.parent)
         imported = scratch.parent / "imports" / checksum
         scratch.rename(imported)
         os.link(imported, obj)
@@ -312,14 +337,14 @@ def plan(config):
 def publish(config):
     store = release_root(config)
     release = name(config.get("release_name"))
-    manifests = sources(config)
-    store.mkdir(parents=True, exist_ok=True)
+    archive_directory(store)
     dest = store / "releases" / release
     with ExitStack() as locks:
-        locks.enter_context(directory_lock(store, True))
+        locks.enter_context(archive_lock(store, True))
+        manifests = sources(config)
         check_archive_directories(store)
         transactions = store / ".release-transactions"
-        transactions.mkdir(exist_ok=True)
+        archive_directory(transactions)
         recover_interrupted(store, transactions)
         finish_retirement(store)
         if (store / "retired" / release).exists():
@@ -335,19 +360,19 @@ def publish(config):
         inputs = canonical_inputs(manifests)
         tracked = {}
         descriptor = {"format": 1, "name": release, "source_manifests": {}, "files": {}}
-        (store / "releases").mkdir(exist_ok=True)
+        archive_directory(store / "releases")
         with (
             TemporaryDirectory(dir=transactions, prefix="publish-") as tmp,
             ExitStack() as rollback,
         ):
             work = Path(tmp)
             staged = work / "release"
-            staged.mkdir()
+            archive_directory(staged)
             (work / "imports").mkdir()
 
             def small_file(rel, content):
                 p = staged / rel
-                p.parent.mkdir(exist_ok=True, parents=True)
+                archive_directory(p.parent)
                 p.write_bytes(content)
                 p.chmod(0o444)
                 descriptor["files"][str(rel)] = hashlib.sha256(content).hexdigest()
@@ -366,7 +391,7 @@ def publish(config):
                         raise ValueError(f"Artifact name collision: {rel}")
                     if not existing and prior is None:
                         dst = staged / rel
-                        dst.parent.mkdir(parents=True, exist_ok=True)
+                        archive_directory(dst.parent)
                         os.link(object_path(store, checksum), dst)
                     descriptor["files"][str(rel)] = checksum
                     fields[field] = str(dest / rel)
@@ -412,6 +437,7 @@ def publish(config):
             rollback.pop_all()
             index = work / "cache.json"
             index.write_bytes(json_bytes(cache))
+            index.chmod(index.stat().st_mode & 0o644)
             index.replace(store / ".source-cache.json")
     return dest
 
@@ -499,7 +525,7 @@ def change_pin(config, *, add):
     owner = pin_text(config.get("pin_owner"))
     project = pin_text(config.get("pin_project"))
     pin = (label, owner, project)
-    with directory_lock(store, True):
+    with archive_lock(store, True):
         check_archive_directories(store)
         pins = read_pins(store)
         if add:
@@ -585,7 +611,10 @@ def checked_object(store, checksum):
 def write_atomic(path, data):
     temp = path.parent / ".retirement-write.tmp"
     temp.unlink(missing_ok=True)
-    temp.write_bytes(json_bytes(data))
+    with os.fdopen(
+        os.open(temp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644), "wb"
+    ) as output:
+        output.write(json_bytes(data))
     temp.replace(path)
 
 
@@ -601,7 +630,7 @@ def finish_retirement(store):
             f"Cannot finish retirement of pinned releases: {', '.join(sorted(conflicts))}"
         )
     retired = store / "retired"
-    retired.mkdir(exist_ok=True)
+    archive_directory(retired)
     # All archive writers hold the same lock and finish this journal before
     # publishing or selecting more releases. Each step can be retried.
     for label in saved["releases"]:
@@ -639,7 +668,7 @@ def check_archive_directories(store):
 def retention(config, *, single, apply=False):
     """Plan or apply a named deletion or rolling window using published manifests only."""
     store = release_root(config)
-    with directory_lock(store, exclusive=apply):
+    with archive_lock(store, apply):
         check_archive_directories(store)
         transactions = store / ".release-transactions"
         if apply:
@@ -661,7 +690,7 @@ def retention(config, *, single, apply=False):
             checked_object(store, checksum).stat().st_size for checksum in candidates
         )
         if apply and labels:
-            transactions.mkdir(exist_ok=True)
+            archive_directory(transactions)
             write_atomic(
                 transactions / "retire.json",
                 {

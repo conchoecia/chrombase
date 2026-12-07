@@ -1,0 +1,17 @@
+{
+  "fastapy": {
+    "commit": "8be621a8ef670591f554b20c55c701796b06fe18",
+    "sha256": "cca2e4dbbaf3d4bba53970fee6500f534b8ebffb2b23b0a2c4f4da3d846b3c39"
+  },
+  "ncbi": {
+    "release": "v18.26.0",
+    "packages": {
+      "darwin-amd64": "2cd17536e360bde5f83b8070c7f568bf31212209f175e1513477842d5abadecc",
+      "darwin-arm64": "4be33aa71f27325d808f019cd0f88d56de1ea2f8ae866c9e922c9eac85b62ad2",
+      "linux-amd64": "d431b98ffd2e2c8a666c58f098571776e327cf476b0af2fe5c80c3d3757200f7",
+      "linux-arm": "894a27f2581716e2491c863bcf104de8cb5581cffbe4ece8328f3ae08a7e3364",
+      "linux-arm64": "e74f431695922faba261f89b83798369b2b55a0ae64ea9b9863b92bb18643f20",
+      "windows-amd64": "79a0bcd1bc38d674488241abb1d471ec10153c89dbd00ea4d84b9aad3a67cded"
+    }
+  }
+}

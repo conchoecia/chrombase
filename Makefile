@@ -1,28 +1,26 @@
-FASTAPY_URL = https://raw.githubusercontent.com/aziele/fastapy/main/fastapy.py
-NCBI_GFF2CHROM_URL = https://raw.githubusercontent.com/conchoecia/odp/refs/heads/decay-branch/scripts/NCBIgff2chrom.py
+PYTHON ?= python3
 
-.PHONY: ncbi-tools genbargo update-genbargo clean
-.ONESHELL:
+.PHONY: all fasta ncbi-tools genbargo update-genbargo ncbigff2chrom clean
 
 all: fasta ncbi-tools genbargo
 
 genbargo:
-	python scripts/install_genbargo.py
+	$(PYTHON) scripts/install_genbargo.py
 
 update-genbargo:
-	python scripts/install_genbargo.py --update
+	$(PYTHON) scripts/install_genbargo.py --update
 
 fasta:
-	mkdir -p dependencies
-	curl -L $(FASTAPY_URL) -o dependencies/fasta.py
+	$(PYTHON) scripts/install_ncbi_cli.py fastapy
 
 ncbi-tools:
-	python scripts/install_ncbi_cli.py
+	$(PYTHON) scripts/install_ncbi_cli.py
 
-ncbigff2chrom:
-	mkdir -p scripts
-	curl -L $(NCBI_GFF2CHROM_URL) -o scripts/NCBIgff2chrom.py
-	chmod +x scripts/NCBIgff2chrom.py
+# This converter ships with Chrombase. Restore the tracked version only if missing.
+ncbigff2chrom: scripts/NCBIgff2chrom.py
+
+scripts/NCBIgff2chrom.py:
+	git restore --source=HEAD --worktree -- "$@"
 
 clean:
-	rm -f dependencies/fasta.py bin/datasets bin/dataformat scripts/NCBIgff2chrom.py
+	rm -f dependencies/fasta.py bin/datasets bin/dataformat bin/datasets.exe bin/dataformat.exe
