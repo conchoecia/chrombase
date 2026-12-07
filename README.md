@@ -171,25 +171,40 @@ uncompressed FASTA sizes from file metadata for 824 distinct assemblies (896 dra
 applied the mean bytes per base within each group and level to its catalog base count.
 Uncompressed sizes include headers and line breaks. [NCBI assembly catalogs](https://ftp.ncbi.nlm.nih.gov/genomes/ASSEMBLY_REPORTS/) · [NCBI genomic FASTA definitions](https://www.ncbi.nlm.nih.gov/datasets/docs/v2/data-processing/policies-annotation/genomeftp/)
 
-## Cleaning stale genome directories
+## Review an assembly refresh
 
-When accession TSV files change you may want to remove genomes that are no
-longer referenced.  The repository provides a small helper script that
-compares the existing genome directories against the current TSVs and deletes
-any extras:
+A build in a populated directory checks the requested versioned accessions against its published ODP manifest before starting jobs. If membership would change, the controller stops and reports how many accessions would enter and leave. A first build or a rerun with the same membership can proceed directly.
+
+Generate the review on the login node. Supply the selection that produced your current database and the candidate from the new scrape.
 
 ```bash
-python scripts/cleanup_unused_genomes.py --config config.yaml
+python scripts/review_refresh.py plan --current "$CURRENT_SNAPSHOT" \
+    --candidate "$NEW_SNAPSHOT" --out review-january
 ```
 
-By default the script processes both annotated and unannotated genome
-directories.  Use `--annotated` or `--unannotated` to restrict the cleanup to
-one category.  Add `--dry-run` to preview the directories that would be
-removed without deleting them:
+Open `review-january/changes.tsv`. Each row names the organism, old and proposed accession and route, and reported whole-assembly spans in bases where available. Updates, rollbacks, changes of annotation route and unambiguous switches between paired NCBI records appear as single decisions. Additions and departures with no established counterpart appear separately. Distinct individuals or haplotypes can have the same species name.
+
+Every row starts with `apply=no`. Set it to `yes` for the changes you want, save as tab-separated text, and confirm the selection.
+
+```bash
+python scripts/review_refresh.py confirm review-january --selected --out approved-january
+```
+
+Use `--all` in place of `--selected` to approve the entire preview. Set `selection_snapshot` in each build config to the absolute path of `approved-january/selection.json`, replacing the old selector. Run the usual build commands for the affected routes. A switch between routes takes effect across the database once both builds finish. The confirmation stores the exact decisions and file hashes. A change to either input between preview and confirmation requires a fresh plan. A plan approved against a different installed membership cannot replace the current one.
+
+For older builds, use `--current-tsvs ANNOTATED.tsv UNANNOTATED.tsv` or `--candidate-tsvs ANNOTATED.tsv UNANNOTATED.tsv` for either side. Where temporary unannotated exclusions were applied, pass their corresponding `--current-ignore` or `--candidate-ignore` file. Use the last confirmed snapshot as the current input for the next refresh after a partial approval. Assemblies kept at the same version and route retain their current metadata row. Approved replacements and additions use the candidate row.
+
+This review covers membership by assembly version and annotation route. Existing files for retired versions stay on disk for pinned analyses. Use the normal Snakemake dry run (`-n`) to inspect individual jobs, such as repairing missing products at the same accession.
+
+## Cleaning stale genome directories
+
+The standalone cleanup helper compares genome directories under the checkout with one selection. A refresh never invokes it. To inspect what the helper would remove, use a dry run.
 
 ```bash
 python scripts/cleanup_unused_genomes.py --dry-run --config config.yaml
 ```
+
+It checks both routes by default. Use `--annotated` or `--unannotated` to inspect one. Omitting `--dry-run` deletes the listed directories. Check any pinned historical manifests and analysis inputs separately before deleting a directory.
 
 ## Recovering citations for the genomes in a database
 
@@ -240,6 +255,6 @@ The scrape checks NCBI sequence reports for both `Chromosome` and `Complete Geno
 
 Run `make genbargo` on installation. After a Chrombase update changes `data/genbargo-revision.txt`, run `make update-genbargo` to advance the dependency. The workflow tracks the policy code and evidence tables. The evaluation date defaults to the scrape date. An ISO `embargo_as_of` in the scrape config explicitly overrides it. Publication-based release requires reviewed evidence for that accession under its applicable policy. To supply a maintained Genbargo manual publication TSV, set `embargo_publications` to its path in the scrape config. Snakemake tracks the file and the snapshot records its hash. To refresh publication leads between scrapes, use `genbargo pubs -t <candidate.tsv> -e <email> -o publications_cache.tsv`. Review the linked publication and exact accession before adding a release to the manual table.
 
-Set `selection_snapshot` in the build config to the exact `for_downloading_humanfilt/selection_YYYYMMDD.json` you want to build. Use this setting in place of `directory`. Both routes verify the selected lists against the snapshot hashes. Directory-based builds still select the newest dated list in that directory and verify its snapshot when present. Each build writes a selection JSON under its output directory. For legacy lists it records the filename and hash and leaves unverifiable policy fields empty. Selecting a new snapshot changes the requested assembly set. Existing FASTAs remain available for reproducing older snapshots.
+Set `selection_snapshot` in the build config to the exact `for_downloading_humanfilt/selection_YYYYMMDD.json` you want to build. Use this setting in place of `directory`. Both routes verify the selected lists against the snapshot hashes. Directory-based builds still select the newest dated list in that directory and verify its snapshot when present. Each build writes a selection JSON under its output directory. For legacy lists it records the filename and hash and leaves unverifiable policy fields empty. Changing the active assembly set requires a confirmed refresh. Existing FASTAs remain available for reproducing older snapshots.
 
 Use `python scripts/diff_cohorts.py OLD.tsv NEW.tsv changes.tsv` to compare two intake ledgers. The one-per-taxon view selects a downloaded annotation first, then a RefSeq accession, then lexical accession.version. The full ledger preserves the other individuals and haplotypes.

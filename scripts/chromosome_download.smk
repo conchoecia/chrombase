@@ -46,6 +46,7 @@ rule build_selection_record:
     run:
         import json
         from pathlib import Path
+        from assembly_refresh import membership
         from selection_snapshot import digest
         if digest(input.selection) != params.selection_sha256:
             raise ValueError("The selection changed after the workflow loaded its accessions")
@@ -57,15 +58,21 @@ rule build_selection_record:
         record.update(config["verified_snapshot"] or {})
         record.update(route=config["selection_route"], selection_file=str(Path(input.selection).resolve()),
                       selection_sha256=params.selection_sha256, counted_accessions=len(config["assemAnn"]),
-                      temporary_ignore=config["temporary_ignore"])
+                      temporary_ignore=config["temporary_ignore"],
+                      effective_membership_sha256=membership(config["assemAnn"]))
         Path(output[0]).write_text(json.dumps(record, indent=2) + "\n")
 
 
 def collate_yaml_parts(parts, output_file):
     """Stream the selected per-assembly YAML entries in selection order."""
     import shutil
-    with open(output_file, "wb") as destination:
-        destination.write(b"species:\n" if parts else b"species: {}\n")
-        for part in parts:
-            with open(part, "rb") as source:
-                shutil.copyfileobj(source, destination)
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    with TemporaryDirectory(dir=Path(output_file).parent) as directory:
+        staged = Path(directory, "manifest.yaml")
+        with staged.open("wb") as destination:
+            destination.write(b"species:\n" if parts else b"species: {}\n")
+            for part in parts:
+                with open(part, "rb") as source:
+                    shutil.copyfileobj(source, destination)
+        staged.replace(output_file)
