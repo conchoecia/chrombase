@@ -193,45 +193,22 @@ rule miniprot:
 
 rule filter_paf_for_longer_scaffold:
     """
-    Many times, a single protein will map equally well to multiple scaffolds.
-    In this case, we just pick the longest of the scaffolds.
-
-    To do this, we load of a file of all the chrom sizes first to do the comparisons.
+    Record every top-scoring family placement. For the filtered PAF, select
+    each query's best-scoring hit, preferring the longest target on a tie.
     """
     input:
+        reference = rules.generate_LG_fasta_sequence.output.fasta,
         paf = config["tool"] + "/output/mapped_reads/{assemAnn}/{LG_name}_to_{assemAnn}.paf",
     output:
-        paf = config["tool"] + "/output/mapped_reads/{assemAnn}/{LG_name}_to_{assemAnn}.filt.paf"
+        paf = config["tool"] + "/output/mapped_reads/{assemAnn}/{LG_name}_to_{assemAnn}.filt.paf",
+        family_support = config["tool"] + "/output/mapped_reads/{assemAnn}/{LG_name}_to_{assemAnn}.family_support.tsv"
     threads: 1
     resources:
         mem_mb  = 1000,
         runtime = 10
     run:
-        paf_colnames = ["query",  "qlen", "qstart", "qend", "strand",
-                         "target", "tlen", "tstart", "tend", "matches",
-                         "alnlen", "mapq", "AS", "ms"]
-
-        entries = []
-        with open(input.paf, "r") as f:
-            for line in f:
-                # skip the header lines
-                if line.startswith("#"):
-                    continue
-                # split the line
-                line = line.strip().split("\t")[:len(paf_colnames)]
-                line[-2] = line[-2].replace("AS:i:", "")
-                line[-1] = line[-1].replace("ms:i:", "")
-                for colindex in [1,2,3,6,7,8,9,10,11,12,13]:
-                    line[colindex] = int(line[colindex])
-                entries.append(line)
-        # load in the paf file, only read in the first 14 columns
-        pafdf = pd.DataFrame(entries, columns=paf_colnames)
-        # Sort by query, then ms, then tlen. This will put the best hits at the top.
-        # Then, drop duplicates of the query column. This will keep only the best hit.
-        pafdf = pafdf.sort_values(by=["query", "ms", "tlen"], ascending=False
-                 ).drop_duplicates(subset=["query"])
-        # save the filtered paf file to the outout, but don't use the index or header
-        pafdf.to_csv(output.paf, sep="\t", index=False, header=False)
+        from projected_markers import filter_projected_markers
+        filter_projected_markers(input.paf, input.reference, output.paf, output.family_support)
 
 rule paf_to_chrom_and_pep:
     """
@@ -263,12 +240,8 @@ rule paf_to_chrom_and_pep:
 
         # read in the paf file as a pandas dataframe
         df = pd.read_csv(input.paf, sep="\t", header=None, names=paf_colnames)
-        # Split the query column into two parts. The first part is up to the last
-        # _ character, the second part is everything else. Save the first part as
-        # the rbh column.
-        df["rbh"]     = df["query"].str.rsplit("_", n=1, expand=True)[0]
-        # the second part is the species name
-        df["species"] = df["query"].str.rsplit("_", n=1, expand=True)[1]
+        from projected_markers import family_of
+        df["rbh"] = df["query"].map(family_of)
         # sort based on the rbh column, then the ms column, then the tlen column
         df = df.sort_values(by=["rbh", "ms", "tlen"], ascending=False)
         # for now just keep the first entry for each rbh
