@@ -2,6 +2,8 @@
 Tools to build a database of chromosome-scale genomes.
 This is developed for and intended to be used on Linux systems.
 
+See [Database size](#database-size) for measured Chrombase storage and NCBI download estimates.
+
 ## Prerequisites
 
 Developed and tested on Ubuntu and variants of Red Hat Linux.
@@ -63,6 +65,58 @@ snakemake -s src/GenDB_build_db_unannotated_chr.snakefile --cores <n>
 
 The workflows rely on the NCBI `datasets` and `dataformat` command-line
 tools, which must be installed and discoverable in your `PATH`.
+
+## Database size
+
+### Measured Chrombase database
+
+On 6 December 2026, the annotated and unannotated build directories used
+**2.46 TB on disk**. The September 2025 study manifests referenced
+**5,821 chromosome FASTAs** totaling **2.005 TB** compressed. [Schultz et al. (2026)](https://doi.org/10.1126/sciadv.adz5561)
+
+| File set | Files | Size |
+|---|---:|---:|
+| Both build directories (allocated space) | 46,466 | 2.464 TB |
+| All compressed chromosome FASTAs | 6,771 | 2.441 TB |
+| ↳ Referenced by the study manifests | 5,821 | 2.005 TB |
+| ↳ Outside those manifests | 950 | 436.15 GB |
+| Compressed proteins and `.chrom` files | 13,494 | 14.72 GB |
+
+The two indented rows divide the FASTA collection. The directory total also includes metadata and other files.
+
+### Estimated NCBI download size
+
+On 6 December 2026, NCBI listed **11,450 chromosome-scale animal assemblies**.
+One whole genomic FASTA per assembly would occupy an estimated **4.72 TB gzipped**
+or **15.83 TB uncompressed**. Chromosome-scale includes the NCBI *Chromosome*
+and *Complete Genome* levels. The download includes unplaced scaffolds where present.
+
+| Collection | Chromosome-scale count | Chromosome-scale gzip | Chromosome-scale uncompressed | All-level count | All-level gzip | All-level uncompressed |
+|---|---:|---:|---:|---:|---:|---:|
+| Animals | 11,450 | 4.72 TB | 15.83 TB | 32,344 | 11.64 TB | 39.00 TB |
+| Plants | 5,496 | 2.32 TB | 7.82 TB | 10,508 | 3.84 TB | 13.03 TB |
+| Fungi | 2,527 | 23.50 GB | 76.60 GB | 27,037 | 299.5 GB | 977.5 GB |
+| Other eukaryotes | 465 | 12.97 GB | 43.96 GB | 3,139 | 80.16 GB | 267.3 GB |
+| **All eukaryotes** | **19,938** | **7.08 TB** | **23.77 TB** | **73,028** | **15.86 TB** | **53.27 TB** |
+| Bacteria | 108,910 | 133.6 GB | 465.0 GB | 3,701,478 | 4.07 TB | 13.99 TB |
+| Archaea | 1,166 | 0.90 GB | 3.14 GB | 66,521 | 29.21 GB | 100.9 GB |
+| **All prokaryotes** | **110,076** | **134.5 GB** | **468.1 GB** | **3,767,999** | **4.10 TB** | **14.09 TB** |
+| Viruses | 267,957 | 2.27 GB | 7.30 GB | 281,832 | 3.17 GB | 10.34 GB |
+| **Combined total** | **397,971** | **7.22 TB** | **24.25 TB** | **4,122,859** | **19.96 TB** | **67.38 TB** |
+
+Plants comprise Viridiplantae, including green algae and land plants. The combined
+total sums eukaryotes, prokaryotes and viral assemblies. The viral row covers entries
+in the assembly catalog. Sizes use decimal GB and TB and exclude annotations, indexes,
+temporary files and backups.
+
+Counts include the latest downloadable GenBank assemblies plus RefSeq assemblies
+without a downloadable GenBank counterpart. To estimate storage, we sampled 64 assemblies
+with replacement for each of seven taxonomic groups, separately for chromosome/complete
+and scaffold/contig assemblies,
+with selection probability proportional to reported assembly length. We measured gzip and
+uncompressed FASTA sizes from file metadata for 824 distinct assemblies (896 draws) and
+applied the mean bytes per base within each group and level to its catalog base count.
+Uncompressed sizes include headers and line breaks. [NCBI assembly catalogs](https://ftp.ncbi.nlm.nih.gov/genomes/ASSEMBLY_REPORTS/) · [NCBI genomic FASTA definitions](https://www.ncbi.nlm.nih.gov/datasets/docs/v2/data-processing/policies-annotation/genomeftp/)
 
 ## Cleaning stale genome directories
 
