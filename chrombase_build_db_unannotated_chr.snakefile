@@ -118,6 +118,8 @@ wildcard_constraints:
 
 # first we must load in all of the files. Only do it once
 onstart:
+    from database_releases import lock_working_build
+    lock_working_build()
     from assembly_refresh import check_refresh
     check_refresh(config, [f"NCBI_odp_db.unannotated.{lg}.yaml" for lg in LG_to_db_directory_dict])
 
