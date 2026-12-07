@@ -285,7 +285,7 @@ def test_real_snakemake_release_targets(tmp_path):
         )
     )
 
-    def run(*args, success=True, force=False):
+    def run(*args, success=True, force=False, overrides=()):
         result = subprocess.run(
             [
                 snake,
@@ -297,6 +297,7 @@ def test_real_snakemake_release_targets(tmp_path):
                 *(["--forceall"] if force else []),
                 "--configfile",
                 str(config),
+                *(["--config", *overrides] if overrides else []),
                 "--",
                 *args,
             ],
@@ -322,6 +323,14 @@ def test_real_snakemake_release_targets(tmp_path):
     run("publish_release")
     config.write_text(yaml.safe_dump(dict(cfg, release_name="v1")))
     assert "different inputs" in run("publish_and_prune", success=False)
+    paper = ["release_name=v1", "pin_owner=Alex", "pin_project=scallop paper"]
+    assert "Pinned: v1" in run("pin_release", overrides=paper)
+    assert "v1\tAlex\tscallop paper" in run("list_release_pins")
+    assert "Retired: (none)" in run("prune_releases")
+    assert "Alex (scallop paper)" in run(
+        "delete_release", success=False, overrides=["delete_name=v1"]
+    )
+    assert "Unpinned: v1" in run("unpin_release", overrides=paper)
     assert "Would retire: v1" in run("plan_prune_releases")
     assert "Retired: v1" in run("prune_releases")
     config.write_text(yaml.safe_dump(dict(cfg, release_name="v3")))
@@ -462,6 +471,91 @@ def test_interrupted_retirement_replays_only_approved_names(tmp_path, monkeypatc
     assert "0 objects" in db.retention(
         dict(cfg, delete_name="v1"), single=True, apply=True
     )
+
+
+def test_paper_pins_survive_other_configs_and_independent_unpins(tmp_path):
+    manifest, _ = working_build(tmp_path / "work")
+    store = tmp_path / "archive"
+    for label in ("older", "latest"):
+        db.publish(
+            {
+                "release_store": store,
+                "release_name": label,
+                "manifests": {"animals": manifest},
+            }
+        )
+    archive = {"release_store": store}
+    cleanup = {**archive, "keep_last": 1, "delete_name": "older"}
+    alex = {
+        **archive,
+        "release_name": "older",
+        "pin_owner": "Alex",
+        "pin_project": "Scallop paper",
+    }
+    bo = {**alex, "pin_owner": "Bo"}
+    atlas = {**alex, "pin_project": "Marine atlas"}
+    assets = list((store / "objects").glob("*/*"))
+    for pin in (alex, bo, atlas):
+        db.change_pin(pin, add=True)
+    assert "Already pinned" in db.change_pin(alex, add=True)
+    assert len(list((store / "objects").glob("*/*"))) == len(assets)
+    assert "Would retire: (none)" in db.retention(cleanup, single=False)
+    for pin in (alex, bo):
+        db.change_pin(pin, add=False)
+        assert "No matching pin" in db.change_pin(pin, add=False)
+    assert db.list_pins(archive).splitlines() == [
+        "release\towner\tproject",
+        "older\tAlex\tMarine atlas",
+    ]
+    assert "Retired: (none)" in db.retention(cleanup, single=False, apply=True)
+    with pytest.raises(ValueError, match="Alex \\(Marine atlas\\)"):
+        db.retention(cleanup, single=True, apply=True)
+    assert db.verify(alex) == 4
+    db.change_pin(atlas, add=False)
+    assert "Would retire: (none)" in db.retention(
+        dict(cleanup, protect_releases=["older"]), single=False
+    )
+    assert "Retired: older" in db.retention(cleanup, single=False, apply=True)
+    assert db.verify(dict(archive, release_name="latest")) == 4
+    with pytest.raises(ValueError, match="retired release"):
+        db.change_pin(alex, add=True)
+
+
+def test_pins_and_interrupted_retirement(tmp_path, monkeypatch):
+    manifest, _ = working_build(tmp_path / "work")
+    store = tmp_path / "store"
+    cfg = {
+        "release_store": store,
+        "manifests": {"set": manifest},
+        "keep_last": 1,
+        "pin_owner": "Alex",
+        "pin_project": "Marine atlas",
+    }
+    for label in ("older", "latest"):
+        db.publish(dict(cfg, release_name=label))
+    with db.directory_lock(store, True), pytest.raises(ValueError, match="in progress"):
+        db.change_pin(dict(cfg, release_name="older"), add=True)
+    original = db.finish_retirement
+
+    def interrupt(s):
+        if (s / ".release-transactions/retire.json").exists():
+            raise InterruptedError
+        original(s)
+
+    with monkeypatch.context() as m:
+        m.setattr(db, "finish_retirement", interrupt)
+        with pytest.raises(InterruptedError):
+            db.retention(cfg, single=False, apply=True)
+    with pytest.raises(ValueError, match="already being retired"):
+        db.change_pin(dict(cfg, release_name="older"), add=True)
+    db.change_pin(dict(cfg, release_name="latest"), add=True)
+    db.retention(cfg, single=False, apply=True)
+    assert db.list_pins(cfg).endswith("latest\tAlex\tMarine atlas")
+    assert db.verify(dict(cfg, release_name="latest")) == 4
+    (store / "release-pins.json").write_text('{"format": 2}')
+    with pytest.raises(ValueError, match="Invalid release pin register"):
+        db.retention(dict(cfg, delete_name="latest"), single=True, apply=True)
+    assert db.releases(cfg) == ["latest"]
 
 
 def test_retention_configuration_errors_preserve_releases(tmp_path):

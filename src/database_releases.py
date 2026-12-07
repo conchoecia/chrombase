@@ -466,16 +466,96 @@ def release_inventory(store):
     return inventory
 
 
-def choose_retirements(config, store, inventory, single):
+def pin_text(value):
+    if not isinstance(value, str) or not value.strip() or not value.isprintable():
+        raise ValueError(
+            "pin_owner and pin_project must each be nonempty, single-line text."
+        )
+    return value.strip()
+
+
+def read_pins(store):
+    path = store / "release-pins.json"
+    if path.is_symlink():
+        raise ValueError(f"Unexpected symlink in archive: {path}")
+    if not path.exists():
+        return set()
+    record = json.loads(path.read_bytes())
+    if (
+        not isinstance(record, dict)
+        or record.get("format") != 1
+        or not isinstance(record.get("pins"), list)
+    ):
+        raise ValueError(f"Invalid release pin register: {path}")
+    return {
+        (name(pin["release"]), pin_text(pin["owner"]), pin_text(pin["project"]))
+        for pin in record["pins"]
+    }
+
+
+def change_pin(config, *, add):
+    store = release_root(config)
+    label = name(config.get("release_name"))
+    owner = pin_text(config.get("pin_owner"))
+    project = pin_text(config.get("pin_project"))
+    pin = (label, owner, project)
+    with directory_lock(store, True):
+        check_archive_directories(store)
+        pins = read_pins(store)
+        if add:
+            journal = store / ".release-transactions" / "retire.json"
+            if (
+                journal.is_file()
+                and label in json.loads(journal.read_bytes())["releases"]
+            ):
+                raise ValueError(
+                    f"Release {label} is already being retired and cannot be pinned."
+                )
+            release = store / "releases" / label
+            descriptor = release / "release.json"
+            if (
+                release.is_symlink()
+                or descriptor.is_symlink()
+                or not descriptor.is_file()
+            ):
+                raise ValueError(f"Cannot pin unpublished or retired release: {label}")
+            if pin in pins:
+                return f"Already pinned: {label} for {owner} ({project})."
+            pins.add(pin)
+        else:
+            if pin not in pins:
+                return f"No matching pin: {label} for {owner} ({project})."
+            pins.remove(pin)
+        records = [{"release": r, "owner": o, "project": p} for r, o, p in sorted(pins)]
+        write_atomic(store / "release-pins.json", {"format": 1, "pins": records})
+        verb = "Pinned" if add else "Unpinned"
+        return f"{verb}: {label} for {owner} ({project})."
+
+
+def list_pins(config):
+    store = release_root(config)
+    with directory_lock(store, False):
+        return "\n".join(
+            [
+                "release\towner\tproject",
+                *("\t".join(pin) for pin in sorted(read_pins(store))),
+            ]
+        )
+
+
+def choose_retirements(config, store, inventory, single, archive_pins):
     protected = config.get("protect_releases", [])
     if not isinstance(protected, list):
         raise TypeError("protect_releases must be a list of release names.")
-    pins = {name(label) for label in protected}
+    pins = {name(label) for label in protected} | {r for r, _, _ in archive_pins}
     unknown = pins - inventory.keys()
     if unknown:
         raise ValueError(f"Unknown protected releases: {', '.join(sorted(unknown))}")
     if single:
         label = name(config.get("delete_name"))
+        holders = sorted(f"{o} ({p})" for r, o, p in archive_pins if r == label)
+        if holders:
+            raise ValueError(f"Release {label} is pinned for {', '.join(holders)}.")
         if label in pins:
             raise ValueError(f"Release {label} is protected by protect_releases.")
         if label in inventory:
@@ -515,6 +595,11 @@ def finish_retirement(store):
     if not journal.is_file():
         return
     saved = json.loads(journal.read_bytes())
+    conflicts = {r for r, _, _ in read_pins(store)}.intersection(saved["releases"])
+    if conflicts:
+        raise ValueError(
+            f"Cannot finish retirement of pinned releases: {', '.join(sorted(conflicts))}"
+        )
     retired = store / "retired"
     retired.mkdir(exist_ok=True)
     # All archive writers hold the same lock and finish this journal before
@@ -565,7 +650,8 @@ def retention(config, *, single, apply=False):
                 "Interrupted release deletion. Rerun the deletion target to finish it."
             )
         inventory = release_inventory(store)
-        labels = choose_retirements(config, store, inventory, single)
+        archive_pins = read_pins(store)
+        labels = choose_retirements(config, store, inventory, single, archive_pins)
         chosen = set(labels)
         kept = sorted(inventory.keys() - chosen)
         candidates = set().union(*(inventory[label][1] for label in labels))

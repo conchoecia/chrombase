@@ -6,7 +6,7 @@ import database_releases as archive
 
 # Keep the published directory outside Snakemake's disposable outputs. Forcing
 # a rule can rerun its validation but cannot unlink a completed release.
-localrules: plan_release, publish_release, verify_release, list_releases, plan_prune_releases, prune_releases, plan_delete_release, delete_release, publish_and_prune
+localrules: plan_release, publish_release, verify_release, list_releases, plan_prune_releases, prune_releases, plan_delete_release, delete_release, publish_and_prune, pin_release, unpin_release, list_release_pins
 
 rule plan_release:
     input:
@@ -29,6 +29,18 @@ rule verify_release:
 rule list_releases:
     run:
         print("\n".join(archive.releases(config)), flush=True)
+
+rule pin_release:
+    run:
+        print(archive.change_pin(config, add=True), flush=True)
+
+rule unpin_release:
+    run:
+        print(archive.change_pin(config, add=False), flush=True)
+
+rule list_release_pins:
+    run:
+        print(archive.list_pins(config), flush=True)
 
 rule plan_prune_releases:
     run:

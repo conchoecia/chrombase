@@ -226,11 +226,10 @@ The publisher stages the release on the archive filesystem and makes it visible 
 
 ### Keep a rolling window or delete a named release
 
-Add the following to `releases.yaml` to keep the three most recently published releases plus an older paper release. Choose the window size you need. Omit `protect_releases` if every release may age out. Use the same configuration for pruning and named deletion so both honor the protected names.
+Set `keep_last` in `releases.yaml` to choose the number of recent releases to retain. Chrombase also keeps every release pinned for a person and project, even when a different config is used for a later refresh.
 
 ```yaml
 keep_last: 3
-protect_releases: [paper-2025-09-06]
 ```
 
 ```bash
@@ -241,7 +240,7 @@ snakemake -s "$smk" prune_releases      --cores 1 --configfile releases.yaml
 
 The preview lists the releases to retire and keep, and the count and logical bytes of the genome, protein and coordinate files exclusive to the retiring group. For a recurring refresh, run `snakemake -s "$smk" publish_and_prune --cores 1 --configfile releases.yaml`. It applies the rolling window only after publication succeeds. The ordinary `publish_release` target only publishes. Release age follows the recorded publication time. Releases created with an older Chrombase use the modification time of their original `release.json`. Ties favor the lexicographically larger name. Publishing identical inputs again preserves a release's age.
 
-To remove one release independently of the window, specify its exact name. A protected release must first be removed from `protect_releases` in the configuration you use.
+To remove one release independently of the window, specify its exact name. The workflow reports who still has a pin if you select a pinned release. Configurations can also list names under `protect_releases` for additional protection on runs that use that configuration.
 
 ```bash
 snakemake -s "$smk" plan_delete_release --cores 1 --configfile releases.yaml --config delete_name=trial-01
@@ -249,6 +248,26 @@ snakemake -s "$smk" delete_release      --cores 1 --configfile releases.yaml --c
 ```
 
 Deleting a release removes its manifests and file paths. Every remaining release keeps its paths and contents. The archive removes a stored payload after its last release reference disappears. Filesystem compression, shared copy-on-write blocks or other hard links can reduce the space actually freed. A small retirement record reserves the old name so an analysis using its path cannot silently pick up a different dataset. Use the retention-capable workflow for all writers once pruning is enabled. Pruning reads only the archive and leaves the working database intact. If a deletion job is interrupted, rerunning it or publishing the next release finishes the recorded deletion.
+
+### Pin a release for a paper
+
+Any archive maintainer can pin a published release on someone's behalf. For example, to keep the September release for Alex's scallop paper, run the following commands with a config that specifies `release_store`.
+
+```bash
+smk="$CHROMBASE/chrombase_releases.snakefile"
+snakemake -s "$smk" pin_release --cores 1 --configfile releases.yaml \
+    --config release_name=paper-2025-09-06 pin_owner=Alex pin_project=scallop-paper
+snakemake -s "$smk" list_release_pins --cores 1 --configfile releases.yaml
+```
+
+The list shows the release, person and project for every pin in the archive. Multiple people or papers may pin the same release. Each pin keeps the original manifest and data available without making another copy. Use a version of Chrombase that supports `pin_release` for every job that prunes this archive. When a paper no longer needs a release, remove its exact pin.
+
+```bash
+snakemake -s "$smk" unpin_release --cores 1 --configfile releases.yaml \
+    --config release_name=paper-2025-09-06 pin_owner=Alex pin_project=scallop-paper
+```
+
+Removing a pin leaves the release in place. Once its final pin is removed, the usual rolling window and any configured protections apply on the next prune. Pins have no expiration and are stored in `release-pins.json` in the archive, so the working build can be removed independently.
 
 ## Cleaning stale genome directories
 
