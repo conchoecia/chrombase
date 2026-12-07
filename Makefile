@@ -1,15 +1,16 @@
 FASTAPY_URL = https://raw.githubusercontent.com/aziele/fastapy/main/fastapy.py
 NCBI_GFF2CHROM_URL = https://raw.githubusercontent.com/conchoecia/odp/refs/heads/decay-branch/scripts/NCBIgff2chrom.py
-GENBARGO_URL = https://github.com/conchoecia/genbargo
 
-.PHONY: ncbi-tools clean
+.PHONY: ncbi-tools genbargo update-genbargo clean
 .ONESHELL:
 
 all: fasta ncbi-tools genbargo
 
 genbargo:
-	mkdir -p dependencies
-	git clone $(GENBARGO_URL) dependencies/genbargo
+	python scripts/install_genbargo.py
+
+update-genbargo:
+	python scripts/install_genbargo.py --update
 
 fasta:
 	mkdir -p dependencies
@@ -24,4 +25,4 @@ ncbigff2chrom:
 	chmod +x scripts/NCBIgff2chrom.py
 
 clean:
-	rm -f dependencies/fasta.py bin/datasets bin/dataformat scripts/NCBIgff2chrom.py dependencies/genbargo
+	rm -f dependencies/fasta.py bin/datasets bin/dataformat scripts/NCBIgff2chrom.py

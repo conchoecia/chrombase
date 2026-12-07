@@ -22,6 +22,8 @@
 #                           Rerun decisions only compare recorded metadata, so nothing reruns
 #                           because a record is missing.
 #   --rerun-incomplete      Outputs of jobs that were killed are removed and rebuilt.
+#   --forcerun build_selection_record  Refresh the small route receipt and dependent
+#                           cohort manifests even when selecting an older snapshot.
 #   --keep-going            A genome that fails does not stop the build of the other genomes.
 # The SLURM executor deletes the logs of successful jobs, so log/ only keeps failed jobs.
 #
@@ -75,6 +77,7 @@ snakemake --snakefile "$SNAKEFILE" \
     --keep-going \
     --rerun-incomplete \
     --rerun-triggers mtime \
+    --forcerun build_selection_record \
     --drop-metadata \
     --slurm-logdir log \
     "$@"

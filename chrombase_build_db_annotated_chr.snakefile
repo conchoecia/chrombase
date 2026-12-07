@@ -42,9 +42,6 @@ configfile: "config.yaml"
 config["tool"] = "odp_ncbi_genome_db"
 
 # Do some logic to see if the user has procided enough information for us to analyse the genomes
-if ("directory" not in config) and ("accession_tsvs" not in config):
-    raise IOError("You must provide either a directory of the annotated and unannotated genome lists, or a list of the paths to those tsv files. Read the config file.")
-
 config = GenDB.opening_logic_GenDB_build_db(config, chr_scale = True, annotated = True)
 
 # Print some info about the files that we found.
@@ -59,6 +56,7 @@ wildcard_constraints:
 # first we must load in all of the files. Only do it once
 rule all:
     input:
+        config["tool"] + "/output/" + config["selection_route"] + ".selection.json",
         expand(config["tool"] + "/output/source_data/annotated_genomes/{assemAnn}/{assemAnn}.chr.fasta.gz",
             assemAnn = config["assemAnn"]),
         expand(config["tool"] + "/output/source_data/annotated_genomes/{assemAnn}/{assemAnn}.chrFilt.pep.gz",
@@ -264,6 +262,7 @@ rule collate_assembled_config_entries:
     Concatenate all of the yaml files together into one big file.
     """
     input:
+        selection = rules.build_selection_record.output,
         yaml_parts = expand(config["tool"] + "/output/source_data/annotated_genomes/{assemAnn}/{assemAnn}.yaml.part",
                             assemAnn=config["assemAnn"])
     output:
@@ -273,11 +272,8 @@ rule collate_assembled_config_entries:
         mem_mb  = 2003,
         time    = 10,
         runtime = 10
-    shell:
-        """
-        echo "species:" > {output.yaml}
-        cat {input.yaml_parts} >> {output.yaml}
-        """
+    run:
+        collate_yaml_parts(input.yaml_parts, output.yaml)
 
 rule generate_species_list_for_timetree:
     """
@@ -287,7 +283,7 @@ rule generate_species_list_for_timetree:
     input:
         yaml    = "NCBI_odp_db.annotated.chr.yaml"
     output:
-        sp_list = ensure("NCBI_odp_sp_list.annotated.chr.txt", non_empty = True)
+        sp_list = "NCBI_odp_sp_list.annotated.chr.txt"
     threads: 1
     resources:
         mem_mb  = 2004,

@@ -4,6 +4,7 @@ This file contains the functions used in the snakemake pipeline `chrombase_scrap
 """
 
 from datetime import datetime
+from nuclear import LEVELS
 import numpy as np
 import pandas as pd
 import sys
@@ -496,12 +497,24 @@ def filter_raw_genome_df(df, hardcoded_ignore_accessions, suppress_text = False)
     """
     fileout = sys.stderr
     if suppress_text:
-        fileout = open(os.devnull, 'w')
-    # remove rows that are absolute duplicates
-    df = df.drop_duplicates()
+        import io
+        fileout = io.StringIO()
+    # Remove explicit exclusions even when called outside the scrape rule.
+    df = df.loc[~df["Assembly Accession"].isin(hardcoded_ignore_accessions)].drop_duplicates()
 
     # Create new columns called "chrscale" and "annotated". Doing it this way avoids a SettingWithCopyWarning.
     df = df.assign(chrscale=False, annotated=False)
+    eligible_level = df["Assembly Level"].isin(LEVELS)
+    if "nuclear_screen" not in df:
+        if eligible_level.any():
+            raise ValueError("A sequence-report nuclear_screen is required for chromosome-scale selection")
+        df = df.assign(nuclear_screen=None)
+    if df.loc[eligible_level, "nuclear_screen"].isna().any():
+        raise ValueError("Missing nuclear screening results for eligible assemblies")
+    # Organellar-only records must never be recycled as nonchromosome assemblies.
+    if not df.loc[eligible_level, "is_annotated"].isin([0, 1]).all():
+        raise ValueError("Package availability is missing or ambiguous for an eligible accession")
+    df = df.loc[~eligible_level | df["nuclear_screen"].eq("nuclear")]
 
     print("Number of species is {}".format(len(df["Organism Taxonomic ID"].unique())), file = fileout)
     print("Len of raw df is {}".format(len(df)), file = fileout)
@@ -509,9 +522,9 @@ def filter_raw_genome_df(df, hardcoded_ignore_accessions, suppress_text = False)
     print("", file = fileout)
     print("*** GETTING THE CHR-SCALE, ANNOTATED ASSEMBLIES ***", file = fileout)
     # First we get the assemblies that have annotations and are chromosome-scale
-    df_annot_chr = df.loc[df["Annotation Release Date"].notna()]
-    df_annot_chr = df_annot_chr.loc[df_annot_chr["is_annotated"] == 1]
-    df_annot_chr = df_annot_chr.loc[df_annot_chr["Assembly Level"] == "Chromosome"]
+    # A downloadable annotation requires both the GFF and protein package entries.
+    df_annot_chr = df.loc[df["is_annotated"] == 1]
+    df_annot_chr = df_annot_chr.loc[df_annot_chr["Assembly Level"].isin(LEVELS)]
     print("  - Getting the genomes that are annotated and chromosome-scale", file = fileout)
     print("    - {}".format(return_stats_string(df_annot_chr)), file = fileout)
     # Filter out some duplicate assemblies, preferentially select the ones that are listed as representative genomes
@@ -531,9 +544,8 @@ def filter_raw_genome_df(df, hardcoded_ignore_accessions, suppress_text = False)
     print("*** GETTING THE CHR-SCALE, unANNOTATED ASSEMBLIES ***", file = fileout)
     # first we get the assemblies that have no annotations and are chromosome-scale
     # use the "is_annotated" column. 0 means unannotated
-    df_unannot_chr = df.loc[~df["Annotation Release Date"].notna()]
-    df_unannot_chr = df_unannot_chr.loc[df_unannot_chr["is_annotated"] == 0]
-    df_unannot_chr = df_unannot_chr.loc[df_unannot_chr["Assembly Level"] == "Chromosome"]
+    df_unannot_chr = df.loc[df["is_annotated"] == 0]
+    df_unannot_chr = df_unannot_chr.loc[df_unannot_chr["Assembly Level"].isin(LEVELS)]
     print("  - Getting the genomes that are unannotated and chromosome-scale", file = fileout)
     print("    - {}".format(return_stats_string(df_unannot_chr)), file = fileout)
     # Filter out some duplicate assemblies, preferentially select the ones that are listed as representative genomes
@@ -552,7 +564,11 @@ def filter_raw_genome_df(df, hardcoded_ignore_accessions, suppress_text = False)
     #  already an annotated version.
     print("  - Removing unannotated genomes that have an annotated counterpart.", file = fileout)
     before_size = df_unannot_chr.shape[0]
-    df_unannot_chr = df_unannot_chr.loc[~df_unannot_chr["Assembly Accession"].isin(df_annot_chr["Assembly Paired Assembly Accession"])]
+    has_annotated_counterpart = (
+        df_unannot_chr["Assembly Accession"].isin(df_annot_chr["Assembly Paired Assembly Accession"])
+        | df_unannot_chr["Assembly Paired Assembly Accession"].isin(df_annot_chr["Assembly Accession"])
+    )
+    df_unannot_chr = df_unannot_chr.loc[~has_annotated_counterpart]
     after_size = df_unannot_chr.shape[0]
     print("    - Removed {} unannotated genomes that have an annotated counterpart.".format(before_size - after_size), file = fileout)
     df_unannot_chr["chrscale"] = True
@@ -569,7 +585,7 @@ def filter_raw_genome_df(df, hardcoded_ignore_accessions, suppress_text = False)
     # first we get the assemblies that have annotations and are not chromosome-scale
     print("  - Getting the genomes that are annotated and not chromosome-scale", file = fileout)
     df_annot_nonchr = df.loc[df["is_annotated"] == 1]
-    df_annot_nonchr = df_annot_nonchr.loc[df_annot_nonchr["Assembly Level"] != "Chromosome"]
+    df_annot_nonchr = df_annot_nonchr.loc[~df_annot_nonchr["Assembly Level"].isin(LEVELS)]
     print("    - {}".format(return_stats_string(df_annot_nonchr)), file = fileout)
     # Now we remove genomes of species that have already been found in the chromosome-scale datasets.
     print("  - Removing genomes for species that already have chromosome-scale genomes.", file = fileout)
@@ -602,7 +618,7 @@ def filter_raw_genome_df(df, hardcoded_ignore_accessions, suppress_text = False)
     # first we get the assemblies that do not annotations and are not chromosome-scale
     print("  - Getting the genomes that are unannotated and not chromosome-scale", file = fileout)
     df_unannot_nonchr = df.loc[df["is_annotated"] == 0]
-    df_unannot_nonchr = df_unannot_nonchr.loc[df_unannot_nonchr["Assembly Level"] != "Chromosome"]
+    df_unannot_nonchr = df_unannot_nonchr.loc[~df_unannot_nonchr["Assembly Level"].isin(LEVELS)]
     print("    - {}".format(return_stats_string(df_unannot_nonchr)), file = fileout)
     # Now we remove genomes of species that have already been found in the chromosome-scale datasets.
     print("  - Removing genomes for species that already have chromosome-scale genomes.", file = fileout)
@@ -624,7 +640,7 @@ def filter_raw_genome_df(df, hardcoded_ignore_accessions, suppress_text = False)
     print("    - {}".format(return_stats_string(df_unannot_nonchr)), file = fileout)
     df_unannot_nonchr["chrscale"] = False
     df_unannot_nonchr["annotated"] = False
-    legal_True_final_group_df(df_annot_nonchr)
+    legal_True_final_group_df(df_unannot_nonchr)
 
     if suppress_text:
         fileout.close()

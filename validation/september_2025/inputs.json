@@ -1,0 +1,22 @@
+{
+  "genbargo_files_sha256": {
+    "assembly_specifications/Sanger_25_genomes.tsv": "98ee0433eec8cba9e09d667b26dfb4dc33dd03fc50ed917b0d30cd4c11e2974c",
+    "assembly_specifications/publications_cache.tsv": "69bf3c66f5da370de5b1518fccdf98e72473cab5d3c60b01702b42cf05142974",
+    "assembly_specifications/publications_manual.tsv": "28661a9864c8cc65efe567643af2f8a34df7b675949e719cb38b29579c1c8d9e",
+    "genbargo/embargo.py": "f2251b7b161ec156a49da8c76a08b11554b46f0f9105b2005a2aff85025b1d16",
+    "genbargo/publications.py": "7ab53dcaf15a1a418b4b87f8920fb375235a74e8d61afb5cd1a401a043d32841"
+  },
+  "genbargo_replay_commit": "4c616af1e36478cb096e6f3bcf6d2051617155df",
+  "historical_chrombase_commit": "34e70fb1306d39395e67430508b98c7b035ca2f6",
+  "historical_inputs_sha256": {
+    "33208_20250906_annotmarked.tsv": "aa50527af1e62fc6120d9c293da6c460da50bf9d78f77fe3a0f697dbea511461",
+    "annotated_chr_all_20250906.tsv": "657a676a22bf4e37b4ac04e4729880144d1055552f962d6254c4df1673619e82",
+    "annotated_chr_notembargoed_20250906.tsv": "51e5fc876294a9f9c0f8de4616eff8f3d588df3a19e7fb1b7d0b05edb5a72174",
+    "selected_genomes_33208_20250906.tsv": "7e89968a1dfbf6db18dec594d22bc13f2683223335175ebb4f8fb903fbe7a1ea",
+    "unannotated_chr_all_20250906.tsv": "a8d72182d037220304e218bc1dd972516ffe0f77883eb84c3f83af2b9e26cd41",
+    "unannotated_chr_notembargoed_humanfilt_20250906.tsv": "98f4350c6ca99802ce04f5c5a0a38ad291e663e0960687268115e006b180e52d"
+  },
+  "published_accession_set_sha256": "8ef3bf78eb5d0e2626f70e2544261cae5be9e3961ecee8a605b2d7078e87da91",
+  "published_table_s1_xlsx_sha256": "cda546d08d7b74bc35f2fa31f5803f4d716ed297e804f6500530cbfc9a2bd0a3",
+  "snapshot_date": "2025-09-06"
+}

@@ -77,11 +77,12 @@ export NCBI_API_KEY=...   # optional, raises the NCBI request limit
 sbatch $CHROMBASE/scripts/run_build_slurm.sh annotated     # or: unannotated
 ```
 
-The wrapper runs Snakemake with two flags that matter for a database that is
-rebuilt over time:
+The wrapper uses these Snakemake flags for incremental database builds.
+
 - `--rerun-triggers mtime`: editing a snakefile does not rebuild genomes that
   are already finished.
-- `--drop-metadata`: `.snakemake/metadata` does not grow by one file per output.
+- `--drop-metadata` keeps per-output tracking files out of `.snakemake/metadata`.
+- `--forcerun build_selection_record` refreshes the route receipt and its dependent aggregate manifests, including when switching back to an older selection.
 
 A finished genome directory holds only these files:
 
@@ -90,7 +91,7 @@ A finished genome directory holds only these files:
   `.yaml.part`
 - unannotated: `.chr.fasta.gz`, `_annotated_with_<LG>.pep.gz`,
   `_annotated_with_<LG>.chrom.gz`, the two `.scaffold_df` tables and
-  `_annotated_with_<LG>.yaml.part`, plus `mapped_reads/<acc>/<LG>_to_<acc>.filt.paf`
+  `_annotated_with_<LG>.yaml.part`, plus the filtered PAF and companion family-placement table in `mapped_reads/<acc>/`
 
 ### Download verification and temporary disk use
 
@@ -134,11 +135,11 @@ On 6 December 2026, the annotated and unannotated build directories used
 | ↳ Outside those manifests | 950 | 436.15 GB |
 | Compressed proteins and `.chrom` files | 13,494 | 14.72 GB |
 
-The two indented rows divide the FASTA collection. The directory total also includes metadata and other files.
+The 6,771 chromosome FASTA files represent 6,739 distinct versioned assembly accessions across the two build directories. The two indented rows divide the FASTA collection. The directory total also includes metadata and other files.
 
 ### Estimated NCBI download size
 
-On 6 December 2026, NCBI listed **11,450 chromosome-scale animal assemblies**.
+On 6 December 2026, NCBI listed **11,450 chromosome-scale animal assemblies** under the catalog counting rule below. Of these, 11,260 were labeled *Chromosome* and 190 were labeled *Complete Genome*. The current versions of 4,866 have release dates after the study snapshot of 6 September 2025. These catalog counts precede the Chrombase checks for nuclear molecules, embargoes and unannotated human assemblies.
 One whole genomic FASTA per assembly would occupy an estimated **4.72 TB gzipped**
 or **15.83 TB uncompressed**. Chromosome-scale includes the NCBI *Chromosome*
 and *Complete Genome* levels. The download includes unplaced scaffolds where present.
@@ -232,3 +233,13 @@ If you use `chrombase` in your work, please cite the following paper:
 > [https://doi.org/10.1126/sciadv.adz5561](https://doi.org/10.1126/sciadv.adz5561)
 
 See also [`CITATION.cff`](CITATION.cff).
+
+### Selecting a dated database build
+
+The scrape checks NCBI sequence reports for both `Chromosome` and `Complete Genome` assemblies. It retains nuclear assembled molecules, then runs conservative Genbargo screening and excludes unannotated human assemblies. The scrape writes the accession ledger and one-per-taxon view beside the coverage, sequence-role and chromosome-membership tables. The metadata screen requests 24 hours per taxon by default. Set `nuclear_screen_minutes` in the scrape config to change the scheduler request. See [chromosome records and coordinates](docs/chromosome-inventory.md). The [September 2025 intake replay](validation/september_2025/) lists which assemblies change. The [paired marker comparison](validation/paired_routes/) measures how the annotation and projection routes differ on the same assemblies.
+
+Run `make genbargo` on installation. After a Chrombase update changes `data/genbargo-revision.txt`, run `make update-genbargo` to advance the dependency. The workflow tracks the policy code and evidence tables. The evaluation date defaults to the scrape date. An ISO `embargo_as_of` in the scrape config explicitly overrides it. Publication-based release requires reviewed evidence for that accession under its applicable policy. To supply a maintained Genbargo manual publication TSV, set `embargo_publications` to its path in the scrape config. Snakemake tracks the file and the snapshot records its hash. To refresh publication leads between scrapes, use `genbargo pubs -t <candidate.tsv> -e <email> -o publications_cache.tsv`. Review the linked publication and exact accession before adding a release to the manual table.
+
+Set `selection_snapshot` in the build config to the exact `for_downloading_humanfilt/selection_YYYYMMDD.json` you want to build. Use this setting in place of `directory`. Both routes verify the selected lists against the snapshot hashes. Directory-based builds still select the newest dated list in that directory and verify its snapshot when present. Each build writes a selection JSON under its output directory. For legacy lists it records the filename and hash and leaves unverifiable policy fields empty. Selecting a new snapshot changes the requested assembly set. Existing FASTAs remain available for reproducing older snapshots.
+
+Use `python scripts/diff_cohorts.py OLD.tsv NEW.tsv changes.tsv` to compare two intake ledgers. The one-per-taxon view selects a downloaded annotation first, then a RefSeq accession, then lexical accession.version. The full ledger preserves the other individuals and haplotypes.

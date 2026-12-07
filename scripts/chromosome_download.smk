@@ -20,7 +20,7 @@ rule dlChrs:
 
 # Keep scheduler cleanup of failed compute jobs away from published outputs.
 # The controller only links and renames files on the shared database filesystem.
-localrules: publishChromosomes
+localrules: publishChromosomes, build_selection_record
 
 rule publishChromosomes:
     input:
@@ -31,3 +31,41 @@ rule publishChromosomes:
         fasta = update(ensure(genome_dir + "/{assemAnn}.chr.fasta.gz", non_empty=True))
     script:
         "publish_download.py"
+
+rule build_selection_record:
+    input:
+        selection = config["selection_file"],
+        snapshot = [config["verified_snapshot"]["snapshot_file"]] if config["verified_snapshot"] else [],
+        ignore_list = [config["temporary_ignore"]["path"]] if config["temporary_ignore"] else []
+    output:
+        config["tool"] + "/output/" + config["selection_route"] + ".selection.json"
+    params:
+        selection_sha256 = config["selection_sha256"],
+        snapshot_sha256 = (config["verified_snapshot"] or {}).get("snapshot_sha256"),
+        ignore_sha256 = (config["temporary_ignore"] or {}).get("sha256")
+    run:
+        import json
+        from pathlib import Path
+        from selection_snapshot import digest
+        if digest(input.selection) != params.selection_sha256:
+            raise ValueError("The selection changed after the workflow loaded its accessions")
+        if input.snapshot and digest(input.snapshot[0]) != params.snapshot_sha256:
+            raise ValueError("The selected snapshot changed after the workflow loaded it")
+        if input.ignore_list and digest(input.ignore_list[0]) != params.ignore_sha256:
+            raise ValueError("The temporary ignore list changed after the workflow loaded it")
+        record = dict(scrape_date=None, embargo_as_of=None, genbargo_revision=None)
+        record.update(config["verified_snapshot"] or {})
+        record.update(route=config["selection_route"], selection_file=str(Path(input.selection).resolve()),
+                      selection_sha256=params.selection_sha256, counted_accessions=len(config["assemAnn"]),
+                      temporary_ignore=config["temporary_ignore"])
+        Path(output[0]).write_text(json.dumps(record, indent=2) + "\n")
+
+
+def collate_yaml_parts(parts, output_file):
+    """Stream the selected per-assembly YAML entries in selection order."""
+    import shutil
+    with open(output_file, "wb") as destination:
+        destination.write(b"species:\n" if parts else b"species: {}\n")
+        for part in parts:
+            with open(part, "rb") as source:
+                shutil.copyfileobj(source, destination)

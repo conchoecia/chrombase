@@ -187,75 +187,62 @@ def opening_logic_GenDB_build_db(config, chr_scale = None, annotated = None, tem
 
     Opens a directory containing the accesstion tsv files, finds the latest accessions.
     """
-    # Do some logic to see if the user has procided enough information for us to analyse the genomes
-    if ("directory" not in config) and ("accession_tsvs" not in config):
-        raise IOerror("You must provide either a directory of the annotated and unannotated genome lists, or a list of the paths to those tsv files. Read the config file.")
+    from selection_snapshot import read_snapshot
+    selectors = [key for key in ("selection_snapshot", "directory", "accession_tsvs") if key in config]
+    if len(selectors) != 1:
+        raise ValueError("Specify exactly one of selection_snapshot, directory, or accession_tsvs")
+    mode = selectors[0]
+    snapshot = None
+    if mode == "selection_snapshot":
+        files, snapshot = read_snapshot(config[mode])
+    elif mode == "directory":
+        files = return_latest_accession_tsvs(config[mode])
+    else:
+        files = config[mode]
+        if not isinstance(files, dict):
+            raise ValueError("accession_tsvs must map route names to TSV paths")
+    for kind in ("annotated", "unannotated"):
+        for scale in ("chr", "nonchr"):
+            config[f"{kind}_genome_{scale}_tsv"] = files.get(f"{kind}_{scale}")
+    route = ("annotated" if annotated else "unannotated") + ("_chr" if chr_scale else "_nonchr")
+    chosen = files.get(route)
+    if not chosen:
+        raise ValueError(f"Missing assembly selection for {route}")
+    if mode == "directory":
+        stamp = re.search(r"_(\d{8,12})\.tsv$", str(chosen))
+        if stamp:
+            candidate = Path(chosen).with_name(f"selection_{stamp[1]}.json")
+            if candidate.exists():
+                verified, snapshot = read_snapshot(candidate)
+                if Path(verified[route]).resolve() != Path(chosen).resolve():
+                    raise ValueError("Dated selection TSV differs from its selection snapshot")
 
-    if "directory" in config:
-        # ensure that the user also hasn't specified the accession tsvs
-        if "accession_tsvs" in config:
-            raise IOerror("You cannot provide both a directory of tsv files ('directory') and specify the exact path of the TSVs ('accession_tsvs'). Read the config file.")
-        # ensure that the directory exists
-        if not os.path.isdir(config["directory"]):
-            raise IOerror("The directory of TSV files you provided does not exist. {}".format(config["directory"]))
-        # get the paths to the tsv files
-        latest_accesions = return_latest_accession_tsvs(config["directory"])
-        # This is the output of the above function:
-        #return_dict = {"annotated_chr":      os.path.join(directory_path, most_recent_annotated_chr_file),
-        #               "annotated_nonchr":   os.path.join(directory_path, most_recent_annotated_nonchr_file),
-        #               "unannotated_chr":    os.path.join(directory_path, most_recent_unannotated_chr_file),
-        #               "unannotated_nonchr": os.path.join(directory_path, most_recent_unannotated_nonchr_file)
-        #               }
-        config["annotated_genome_chr_tsv"]       = latest_accesions["annotated_chr"]
-        config["annotated_genome_nonchr_tsv"]    = latest_accesions["annotated_nonchr"]
-        config["unannotated_genome_chr_tsv"]     = latest_accesions["unannotated_chr"]
-        config["unannotated_genome_nonchr_tsv"]  = latest_accesions["unannotated_nonchr"]
-
-        # Which file we use depends on whether we are doing annotated or unannotated genomes,
-        #  and whether we are doing chromosome or non-chromosome scale genomes.
-        chosen_file = None
-        if annotated:
-            if chr_scale:
-                chosen_file = config["annotated_genome_chr_tsv"]
-            else:
-                chosen_file = config["annotated_genome_nonchr_tsv"]
-        else:
-            if chr_scale:
-                chosen_file = config["unannotated_genome_chr_tsv"]
-            else:
-                chosen_file = config["unannotated_genome_nonchr_tsv"]
-        #if chosen_file is None:
-        #    raise IOError("You provided a directory for us to find the lists of genomes {}, but")
-        # Use the chosen file, and add the entries to the config file so we can download them or not
-        df = pd.read_csv(chosen_file, sep="\t", index_col=False)
-        # strip leading and trailing whitespace from the column names because pandas can screw up sometimes
-        df.columns = df.columns.str.strip()
-
-        config["assemAnn"]            = df["Assembly Accession"].tolist()
-        # make a dict where assemAnn is the key and the value is the "Assembly Stats Total Ungapped Length" column
-        config["assemAnn_to_scaflen"] = dict(zip(df["Assembly Accession"].tolist(), df["Assembly Stats Total Ungapped Length"].tolist()))
-
-        if tempignore_path is not None:
-            # ensure that the file exists
-            if not os.path.isfile(tempignore_path):
-                raise IOError("The temporary ignore list file you provided does not exist. {}".format(tempignore_path))
-            # read in the file, and make a list of the entries to remove
-            remove_list = []
-            with open(tempignore_path, "r") as f:
-                for line in f:
-                    line = line.strip()
-                    if line and line[0] != "#":
-                        remove_list.append(line)
-            print("Removing {} entries from the dataframe based on the temporary ignore list.".format(len(remove_list)), file = sys.stderr)
-            for entry in remove_list:
-                config["assemAnn"].remove(entry)
-
-    elif "accession_tsvs" in config:
-        # ensure that the user also hasn't specified the directory
-        if "directory" in config:
-            raise IOerror("You cannot provide both a directory of tsv files ('directory') and specify the exact path of the TSVs ('accession_tsvs'). Read the config file.")
-        # we haven't implemented this yet. I haven't found a use case where I would want to specifially pick a file path rather than just get the most recent one.
-        raise NotImplementedError("We haven't implemented this yet. I haven't found a use case where I would want to specifially pick a file path rather than just get the most recent one.")
+    contents = Path(chosen).read_bytes()
+    chosen_digest = hashlib.sha256(contents).hexdigest()
+    if snapshot and chosen_digest != snapshot["selection"][route]["sha256"]:
+        raise ValueError(f"Selection changed while opening {chosen}")
+    df = pd.read_csv(io.BytesIO(contents), sep="\t")
+    config["verified_snapshot"] = snapshot
+    config["selection_sha256"] = chosen_digest
+    df.columns = df.columns.str.strip()
+    config["selection_file"] = str(chosen)
+    config["selection_route"] = route
+    accessions = df["Assembly Accession"]
+    if accessions.isna().any() or accessions.duplicated().any():
+        raise ValueError(f"Missing or duplicate assembly accession in {chosen}")
+    config["assemAnn"] = accessions.tolist()
+    config["assemAnn_to_scaflen"] = dict(zip(accessions, df["Assembly Stats Total Ungapped Length"]))
+    config["temporary_ignore"] = None
+    if tempignore_path is not None:
+        ignore_file = Path(tempignore_path)
+        contents = ignore_file.read_bytes()
+        ignored = {line.strip() for line in contents.decode().splitlines() if line.strip() and not line.lstrip().startswith("#")}
+        config["temporary_ignore"] = {
+            "path": str(ignore_file.resolve()),
+            "sha256": hashlib.sha256(contents).hexdigest(),
+            "excluded_accessions": [acc for acc in config["assemAnn"] if acc in ignored],
+        }
+        config["assemAnn"] = [acc for acc in config["assemAnn"] if acc not in ignored]
 
     return config
 
@@ -333,29 +320,13 @@ def filter_scaffold_df_keep_chrs(df) -> pd.DataFrame:
         - DO NOT filter on "Chromosome" in the "assigned_molecule_location_type" column. This will remove linkage groups, which are also chromosome-scale scaffolds.
           Instead remove "Mitochondrion" entries from the "assigned_molecule_location_type" column.
     """
-    startdf = df.copy()
-    # get the most common assembly accession number in the df
-    assembly_accession = df["assembly_accession"].mode()[0]
-    start_length = len(df)
+    from nuclear import exclusion
 
-    # Remove mitochondria
-    if "assigned_molecule_location_type" in df.columns:
-        df = df[df["assigned_molecule_location_type"] != "Mitochondrion"]
-    if "role" in df.columns:
-        # remove things called "unplaced-scaffold" - these are non-chromosome-scale scaffolds for which the chromosome is uncertain
-        df = df[df["role"] != "unplaced-scaffold"]
-        # remove things called "alt-scaffold" - these are not the main scaffolds for the annotation
-        df = df[df["role"] != "alt-scaffold"]
-        # remove things that are called "unlocalized-scaffold", the chromosome to which these belond is known, but the location on the chromosome is not known
-        df = df[df["role"] != "unlocalized-scaffold"]
-    if "chr_name" in df.columns:
-        # remove chr_name Un
-        df = df[df["chr_name"] != "Un"]
-    # raise an error if the dataframe is empty - we expect there to be at least one chromosome-scale scaffold
-    if df.empty:
-        print("This was the startdf: \n{}".format(startdf), file = sys.stderr)
-        raise ValueError("The dataframe is empty after filtering for chromosome-scale scaffolds. The start length of the df was {}. The assembly_accession is {}".format(start_length, assembly_accession))
-    return df
+    mask = [not exclusion(row) for row in df.to_dict("records")]
+    retained = df.loc[mask].copy()
+    if retained.empty:
+        raise ValueError(f"No retained nuclear chromosome records for {df['assembly_accession'].iloc[0]}")
+    return retained
 
 def _polite_sleep(label, max_seconds=120):
     """
@@ -800,7 +771,7 @@ def download_unzip_genome(assembly_accession, output_dir, datasetsEx,
             with _download_package(assembly_accession, datasetsEx, "genome,seq-report") as package:
                 report_name = f"ncbi_dataset/data/{assembly_accession}/sequence_report.jsonl"
                 with _verified_member(package, report_name) as report:
-                    scaffold_df = _read_sequence_report(report, assembly_accession)
+                    scaffold_df = _read_sequence_report(report, assembly_accession, chrscale=False)
                 chr_df = filter_scaffold_df_keep_chrs(scaffold_df)
                 _write_chromosome_gzip(package, assembly_accession, chr_df, stage / outputs[2].name, threads)
                 scaffold_df.to_csv(stage / outputs[0].name, sep="\t", index=False)

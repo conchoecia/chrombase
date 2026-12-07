@@ -14,11 +14,6 @@ PREREQUISITES:
     ncbi.update_taxonomy_database()
     ```
 
-20250901 - TODO - there is a problem where sometimes assemblies appear to be annotated, but there are no clear peptide files:
-         - This needs to be edited in this file. The whole process of deciding what is annotated would be helpful.
-         - GCA_964026615.1 is one of those
-         - GCA_919967415.2 is another
-         - GCA_964023275.1 Norana najaformis is another that lacks a protein file.
 """
 
 # Some specific NCBI taxids cause problems with the NCBI datasets tool.
@@ -42,12 +37,18 @@ dependencies_path = os.path.join(snakefile_path, "dependencies")
 
 src_path = os.path.join(snakefile_path, "src")
 sys.path.insert(1, src_path)
+from pathlib import Path
+from selection_snapshot import digest, entry, revision
 from InferDB import append_to_list, fields_to_print
 from InferDB import return_stats_string
 from InferDB import prefer_SRA_over_others, prefer_refseq, prefer_assembly_with_higher_N50
 from InferDB import remove_specific_GCAs, get_best_contig_L50_assembly
 from InferDB import legal_True_final_group_df, filter_raw_genome_df
 from InferDB import load_and_cleanup_NCBI_datasets_tsv_df, dataset_summary_table
+
+def ignored_accessions(path):
+    entries = (line.split("#", 1)[0].split() for line in Path(path).read_text().splitlines())
+    return set(hardcoded_ignore_accessions).union(tokens[0] for tokens in entries if tokens)
 
 configfile: "chrombase.config.yaml"
 
@@ -65,6 +66,7 @@ wildcard_constraints:
 
 rule all:
     input:
+        expand(config["tool"] + "/output/cohort_{datetime}.tsv", datetime=config["datetime"]),
         # The files that will be used for downloading the database.
         expand(config["tool"] + "/output/for_downloading_humanfilt/annotated_chr_notembargoed_{datetime}.tsv",
                 datetime = config["datetime"]),
@@ -270,6 +272,25 @@ rule mark_annotations:
         # save
         report_df.to_csv(output.report_tsv, sep="\t", index=False)
 
+rule screen_nuclear_molecules:
+    input:
+        intake = config["tool"] + "/input/{taxid}_{datetime}_annotmarked.tsv",
+        implementation = os.path.join(src_path, "nuclear.py"),
+        inventory = os.path.join(src_path, "chromosome_inventory.py"),
+        screen = os.path.join(snakefile_path, "scripts/screen_nuclear.py")
+    output:
+        status = config["tool"] + "/input/{taxid}_{datetime}_nuclear.tsv",
+        coverage = config["tool"] + "/output/{taxid}_{datetime}_coverage.tsv",
+        groups = config["tool"] + "/output/{taxid}_{datetime}_coverage_by_role.tsv",
+        chromosome_map = config["tool"] + "/output/{taxid}_{datetime}_chromosome_map.tsv"
+    params:
+        datasets = os.path.join(bin_path, "datasets")
+    retries: 3
+    resources:
+        runtime = int(config.get("nuclear_screen_minutes", 1440))
+    shell:
+        "python {input.screen:q} {input.intake:q} {output.status:q} {output.coverage:q} {output.groups:q} {output.chromosome_map:q} --datasets {params.datasets:q}"
+
 rule get_representative_genomes:
     """
     This rule is responsible for parsing the genome report and selecting the representative genomes
@@ -279,6 +300,7 @@ rule get_representative_genomes:
     """
     input:
         report_tsv = config["tool"] + "/input/{taxid}_{datetime}_annotmarked.tsv",
+        screen = rules.screen_nuclear_molecules.output.status,
         assembly_ignore_list = os.path.join(snakefile_path, "data/assembly_ignore_list.txt")
     output:
         report                 = config["tool"] + "/input/report_{taxid}_{datetime}.tsv",
@@ -289,31 +311,12 @@ rule get_representative_genomes:
         runtime = 5,
         mem_mb = 1000
     run:
-        # first we get the list of things to ignore
-        # remove things that are in assembly_ignore_list.txt
-        ignore_list = []
-        with open(input.assembly_ignore_list, "r") as f:
-            for line in f:
-                # remove leading and trailing whitespace
-                line = line.strip()
-                # ignore lines that start with a comment character
-                if line.startswith("#"):
-                    continue
-                # ignore empty lines
-                if len(line) == 0:
-                    continue
-                # Add this line to the set of assemblies to ignore
-                # Get the entry as the string until the first whitespace
-                # Should be tab or a space character.
-                entry = line.split()[0]
-                ignore_list.append(entry)
-
-        # add hardcoded_ignore_accessions to the ignore_list
-        ignore_list = set(ignore_list + hardcoded_ignore_accessions)
+        ignore_list = ignored_accessions(input.assembly_ignore_list)
 
         # Load in and clean up the dataframe.
         # This mostly changes certain column types to ints for consistent processing later on.
         df = load_and_cleanup_NCBI_datasets_tsv_df(input.report_tsv, ignore_list)
+        df = df.merge(pd.read_csv(input.screen, sep="\t"), on="Assembly Accession", how="left", validate="many_to_one")
 
         # Perform filtering of the dataset to make sure that we have the best possible genomes.
         # This does the actual removal of rows of assemblies
@@ -396,6 +399,13 @@ checkpoint split_into_annotated_and_unannotated_and_chr_nonchr:
         unann_chr_df.to_csv(     output.unannotated_genomes_chr,    sep="\t", index=False)
         unann_nonchr_df.to_csv(  output.unannotated_genomes_nonchr, sep="\t", index=False)
 
+policy_root = Path(dependencies_path, "genbargo")
+policy_pin = Path(snakefile_path, "data/genbargo-revision.txt")
+policy_files = [str(policy_root / name) for name in (
+    "filter_assemblies.py", "genbargo/embargo.py", "genbargo/publications.py", "genbargo/report.py",
+    "assembly_specifications/publications_cache.tsv",
+    "assembly_specifications/Sanger_25_genomes.tsv")]
+
 rule filter_embargoed_genomes:
     """
     This goes through the annotated and unannotated genome files and filters these based on
@@ -413,8 +423,12 @@ rule filter_embargoed_genomes:
     """
     input:
         annotat = config["tool"] + "/output/annotated_genomes_chr_{datetime}.tsv",
-        unannot = config["tool"] + "/output/unannotated_genomes_chr_{datetime}.tsv"
+        unannot = config["tool"] + "/output/unannotated_genomes_chr_{datetime}.tsv",
+        pin = str(policy_pin),
+        policies = policy_files,
+        publications = config.get("embargo_publications") or str(policy_root / "assembly_specifications/publications_manual.tsv")
     output:
+        provenance = config["tool"] + "/output/embargo_filtered/policy_{datetime}.json",
         annotated_all   = config["tool"] + "/output/embargo_filtered/annotated_chr_all_{datetime}.tsv",
         annotated_emb   = config["tool"] + "/output/embargo_filtered/annotated_chr_embargoed_{datetime}.tsv",
         annotated_non   = config["tool"] + "/output/embargo_filtered/annotated_chr_notembargoed_{datetime}.tsv",
@@ -425,24 +439,39 @@ rule filter_embargoed_genomes:
         unannotat_rep   = config["tool"] + "/output/embargo_filtered/unannotated_chr_report_{datetime}.txt"
     threads: 1
     params:
-        genbargo = os.path.join(dependencies_path, "genbargo/filter_assemblies.py"),
-        out_dir = config["tool"] + "/output/embargo_filtered/",
-        annotated_prefix   = "annotated_chr",
-        unannotated_prefix = "unannotated_chr"
+        actual_revision = lambda wc: revision(policy_root),
+        evaluation_date = lambda wc: str(config.get("embargo_as_of") or datetime.strptime(wc.datetime[:8], "%Y%m%d").date())
     resources:
         time    = 5, # 5 minutes
         runtime = 5,
         mem_mb = 1000
-    shell:
-        """
-        # check the annotated genomes first
-        python {params.genbargo} -t {input.annotat} -c \
-          -p {params.annotated_prefix} -d {params.out_dir}
-
-        # Now check the unannotated genomes
-        python {params.genbargo} -t {input.unannot} -c \
-          -p {params.unannotated_prefix} -d {params.out_dir}
-        """
+    run:
+        import json
+        import subprocess
+        import tempfile
+        import shutil
+        from datetime import date
+        day = date.fromisoformat(params.evaluation_date)
+        if Path(input.pin).read_text().strip() != params.actual_revision:
+            raise ValueError("Genbargo revision differs from the pin. Run make update-genbargo.")
+        outdir = Path(output.provenance).parent
+        with tempfile.TemporaryDirectory(dir=outdir) as tmp:
+            for route, source in (("annotated", input.annotat), ("unannotated", input.unannot)):
+                prefix = route + "_chr"
+                subprocess.run([sys.executable, str(policy_root / "filter_assemblies.py"), "-t", source,
+                                "-c", "--no-dashboard", "--as-of", day.isoformat(),
+                                "--publications-manual", input.publications, "-p", prefix, "-d", tmp], check=True)
+                for item in ("all", "embargoed", "notembargoed", "report"):
+                    ext = "txt" if item == "report" else "tsv"
+                    src = Path(tmp, f"{prefix}_{item}_{day:%Y%m%d}.{ext}")
+                    shutil.move(src, outdir / f"{prefix}_{item}_{wildcards.datetime}.{ext}")
+            provenance = dict(scrape_date=wildcards.datetime, embargo_as_of=day.isoformat(),
+                              genbargo_revision=params.actual_revision, conservative=True,
+                              policies={str(Path(p).relative_to(policy_root)): digest(p) for p in input.policies},
+                              reviewed_publications=entry(input.publications, outdir),
+                              candidates={key: entry(p, outdir) for key, p in
+                                          (("annotated", input.annotat), ("unannotated", input.unannot))})
+            Path(output.provenance).write_text(json.dumps(provenance, indent=2) + "\n")
 
 rule db_for_downloading_limited_human:
     """
@@ -450,9 +479,11 @@ rule db_for_downloading_limited_human:
     Takes that filtered file and the annotated, chr-scale genomes and saves them to a new directory.
     """
     input:
+        policy = rules.filter_embargoed_genomes.output.provenance,
         annotated_non   = config["tool"] + "/output/embargo_filtered/annotated_chr_notembargoed_{datetime}.tsv",
         unannotat_non   = config["tool"] + "/output/embargo_filtered/unannotated_chr_notembargoed_{datetime}.tsv"
     output:
+        snapshot = config["tool"] + "/output/for_downloading_humanfilt/selection_{datetime}.json",
         annotated_non   = config["tool"] + "/output/for_downloading_humanfilt/annotated_chr_notembargoed_{datetime}.tsv",
         unannotat_non   = config["tool"] + "/output/for_downloading_humanfilt/unannotated_chr_notembargoed_humanfilt_{datetime}.tsv"
     threads: 1
@@ -471,6 +502,42 @@ rule db_for_downloading_limited_human:
         df = df.loc[df["Organism Name"] != "Homo sapiens"]
         df = df.loc[df["Organism Taxonomic ID"] != 9606]
         df.to_csv(output.unannotat_non, sep="\t", index=False)
+        import json
+        dest = Path(output.snapshot)
+        provenance = json.loads(Path(input.policy).read_text())
+        for candidate in provenance["candidates"].values():
+            candidate["path"] = os.path.relpath(Path(input.policy).parent / candidate["path"], dest.parent)
+        pub = provenance["reviewed_publications"]
+        pub["path"] = os.path.relpath(Path(input.policy).parent / pub["path"], dest.parent)
+        snapshot = dict(version=1, **provenance, selection={
+            "annotated_chr": entry(output.annotated_non, dest.parent),
+            "unannotated_chr": entry(output.unannotat_non, dest.parent)})
+        dest.write_text(json.dumps(snapshot, indent=2) + "\n")
+
+rule export_cohort:
+    input:
+        intake = expand(config["tool"] + "/input/{taxid}_{{datetime}}_annotmarked.tsv", taxid=config["taxids"]),
+        screens = expand(config["tool"] + "/input/{taxid}_{{datetime}}_nuclear.tsv", taxid=config["taxids"]),
+        selected = expand(config["tool"] + "/input/selected_genomes_{taxid}_{{datetime}}.tsv", taxid=config["taxids"]),
+        emb_a = rules.filter_embargoed_genomes.output.annotated_all,
+        emb_u = rules.filter_embargoed_genomes.output.unannotat_all,
+        final_a = rules.db_for_downloading_limited_human.output.annotated_non,
+        final_u = rules.db_for_downloading_limited_human.output.unannotat_non,
+        ignored = os.path.join(snakefile_path, "data/assembly_ignore_list.txt")
+    output:
+        all = config["tool"] + "/output/cohort_{datetime}.tsv",
+        taxa = config["tool"] + "/output/one_per_taxon_{datetime}.tsv"
+    run:
+        from cohort import ACC, ledger, per_taxon
+        def read_all(paths):
+            return [pd.read_csv(path, sep="\t", low_memory=False) for path in paths]
+        statuses = pd.concat(read_all(input.screens)).set_index(ACC)["nuclear_screen"].to_dict()
+        ignored = ignored_accessions(input.ignored)
+        final = set(pd.concat(read_all([input.final_a, input.final_u]))[ACC])
+        frame = ledger(read_all(input.intake), statuses, read_all(input.selected),
+                       read_all([input.emb_a, input.emb_u]), final, ignored)
+        frame.to_csv(output.all, sep="\t", index=False)
+        per_taxon(frame).to_csv(output.taxa, sep="\t", index=False)
 
 rule history_of_assemblies_filtered:
     """
@@ -480,7 +547,9 @@ rule history_of_assemblies_filtered:
     Step backward 7 days in time until we run out of assemblies to consider.
     """
     input:
-        report_tsv = config["tool"] + "/input/{taxid}_{datetime}.tsv",
+        report_tsv = config["tool"] + "/input/{taxid}_{datetime}_annotmarked.tsv",
+        screen = rules.screen_nuclear_molecules.output.status,
+        ignored = os.path.join(snakefile_path, "data/assembly_ignore_list.txt"),
     output:
         report     = config["tool"] + "/input/report_history_filtered_{taxid}_{datetime}.tsv",
     threads: 1
@@ -493,19 +562,22 @@ rule history_of_assemblies_filtered:
     run:
         historical_view_dfs = []
         # load in and clean up the dataframe
-        df = load_and_cleanup_NCBI_datasets_tsv_df(input.report_tsv, hardcoded_ignore_accessions)
+        df = load_and_cleanup_NCBI_datasets_tsv_df(input.report_tsv, ignored_accessions(input.ignored))
+        df = df.merge(pd.read_csv(input.screen, sep="\t"), on="Assembly Accession", how="left", validate="many_to_one")
 
         # go back in time 7 days at a time until we run out of assemblies to consider
         # go back until January 2000
         jan2000 = datetime.strptime("2000-01-01", '%Y-%m-%d')
-        current_date = datetime.today().strftime('%Y-%m-%d')
+        current_date = datetime.strptime(wildcards.datetime[:8], "%Y%m%d").strftime('%Y-%m-%d')
         while current_date >= jan2000.strftime('%Y-%m-%d'):
             # print to sys.stderr in a progress-bar type configuration that just prints out the date
             print("   Filtering on or before date: {}".format(current_date), file=sys.stderr, end="\r")
             # filter the dataframe to only include assemblies that were released before seven_days_ago
-            dftemp = df.loc[df["Assembly Release Date"] <= current_date]
+            dftemp = df.loc[df["Assembly Release Date"] <= current_date].copy()
             # annotations may have come at a later date
-            dftemp.loc[dftemp["Annotation Release Date"] > current_date, "Annotation Release Date"] = np.nan
+            future = dftemp["Annotation Release Date"] > current_date
+            dftemp.loc[future, "is_annotated"] = 0
+            dftemp.loc[future, "Annotation Release Date"] = np.nan
             # if there are no assemblies left, then we are done
             # print out the dataset summary table
             dftemp = filter_raw_genome_df(dftemp, [], suppress_text = True)
@@ -565,7 +637,7 @@ rule history_of_assemblies_raw:
         # go back in time 7 days at a time until we run out of assemblies to consider
         # go back until January 2000
         jan2000 = datetime.strptime("2000-01-01", '%Y-%m-%d')
-        current_date = datetime.today().strftime('%Y-%m-%d')
+        current_date = datetime.strptime(wildcards.datetime[:8], "%Y%m%d").strftime('%Y-%m-%d')
         while current_date >= jan2000.strftime('%Y-%m-%d'):
             # print to sys.stderr in a progress-bar type configuration that just prints out the date
             print("   Filtering on or before date: {}".format(current_date), file=sys.stderr, end="\r")

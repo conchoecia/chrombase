@@ -1,0 +1,9 @@
+accession	assembly_unit	role	disposition	bases
+GCF_013340165.1	Primary Assembly	assembled-molecule	retained	2568912
+GCF_013340165.1	Primary Assembly	unlocalized-scaffold	not an assembled molecule	150587432
+GCF_013340165.1	Primary Assembly	unplaced-scaffold	not an assembled molecule	114855812
+GCF_019279795.1	Primary Assembly	assembled-molecule	retained	39928011021
+GCF_019279795.1	Primary Assembly	unplaced-scaffold	not an assembled molecule	126313591
+GCF_019279795.1	non-nuclear	assembled-molecule	organelle	16657
+GCF_032362555.1	Primary Assembly	assembled-molecule	retained	327376598
+GCF_032362555.1	non-nuclear	assembled-molecule	organelle	15205
