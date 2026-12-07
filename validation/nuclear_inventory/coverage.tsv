@@ -1,0 +1,4 @@
+accession	retained_bp	excluded_bp	sequence_report_bp	denominator	denominator_bp	retained_fraction	coverage_status	retained_fasta_records	assembly_supported_chromosomes
+GCF_013340165.1	2568912	265443244	268012156	NCBI Assembly Stats Total Sequence Length	268012156	0.009585057776259969	ok	1	1
+GCF_019279795.1	39928011021	126330248	40054341269	NCBI Assembly Stats Total Sequence Length	40054324612	0.9968464431188497	ok	27	17
+GCF_032362555.1	327376598	15205	327391803	NCBI Assembly Stats Total Sequence Length	327376598	1.0	ok	32	32

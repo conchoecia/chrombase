@@ -1,0 +1,61 @@
+accession	assembly_unit	record	genbank_accession	refseq_accession	chromosome	deposited_name	length_bp	membership_source	coordinate_status
+GCF_013340165.1	Primary Assembly	NC_050699.1	CM023447.1	NC_050699.1	4	4	2568912	NCBI sequence report chr_name	deposited record
+GCF_019279795.1	Primary Assembly	NC_056725.1	CM033073.1	NC_056725.1	1	1.part0	2000000000	NCBI sequence report chr_name	split layout unresolved
+GCF_019279795.1	Primary Assembly	NC_056726.1	CM033074.1	NC_056726.1	1	1.part1	2000000000	NCBI sequence report chr_name	split layout unresolved
+GCF_019279795.1	Primary Assembly	NC_056727.1	CM033075.1	NC_056727.1	1	1.part2	1260428656	NCBI sequence report chr_name	split layout unresolved
+GCF_019279795.1	Primary Assembly	NC_056728.1	CM033076.1	NC_056728.1	2	2.part0	2000000000	NCBI sequence report chr_name	split layout unresolved
+GCF_019279795.1	Primary Assembly	NC_056729.1	CM033077.1	NC_056729.1	2	2.part1	2000000000	NCBI sequence report chr_name	split layout unresolved
+GCF_019279795.1	Primary Assembly	NC_056730.1	CM033078.1	NC_056730.1	2	2.part2	1156288062	NCBI sequence report chr_name	split layout unresolved
+GCF_019279795.1	Primary Assembly	NC_056731.1	CM033079.1	NC_056731.1	3	3.part0	2000000000	NCBI sequence report chr_name	split layout unresolved
+GCF_019279795.1	Primary Assembly	NC_056732.1	CM033080.1	NC_056732.1	3	3.part1	1916691190	NCBI sequence report chr_name	split layout unresolved
+GCF_019279795.1	Primary Assembly	NC_056733.1	CM033081.1	NC_056733.1	4	4.part0	2000000000	NCBI sequence report chr_name	split layout unresolved
+GCF_019279795.1	Primary Assembly	NC_056734.1	CM033082.1	NC_056734.1	4	4.part1	1017585886	NCBI sequence report chr_name	split layout unresolved
+GCF_019279795.1	Primary Assembly	NC_056735.1	CM033083.1	NC_056735.1	5	5.part0	2000000000	NCBI sequence report chr_name	split layout unresolved
+GCF_019279795.1	Primary Assembly	NC_056736.1	CM033084.1	NC_056736.1	5	5.part1	813524174	NCBI sequence report chr_name	split layout unresolved
+GCF_019279795.1	Primary Assembly	NC_056737.1	CM033085.1	NC_056737.1	6	6.part0	2000000000	NCBI sequence report chr_name	split layout unresolved
+GCF_019279795.1	Primary Assembly	NC_056738.1	CM033086.1	NC_056738.1	6	6.part1	579622220	NCBI sequence report chr_name	split layout unresolved
+GCF_019279795.1	Primary Assembly	NC_056739.1	CM033087.1	NC_056739.1	7	7.part0	2000000000	NCBI sequence report chr_name	split layout unresolved
+GCF_019279795.1	Primary Assembly	NC_056740.1	CM033088.1	NC_056740.1	7	7.part1	544252262	NCBI sequence report chr_name	split layout unresolved
+GCF_019279795.1	Primary Assembly	NC_056741.1	CM033089.1	NC_056741.1	8	8.part0	2000000000	NCBI sequence report chr_name	split layout unresolved
+GCF_019279795.1	Primary Assembly	NC_056742.1	CM033090.1	NC_056742.1	8	8.part1	549370250	NCBI sequence report chr_name	split layout unresolved
+GCF_019279795.1	Primary Assembly	NC_056743.1	CM033091.1	NC_056743.1	9	9	1974114035	NCBI sequence report chr_name	deposited record
+GCF_019279795.1	Primary Assembly	NC_056744.1	CM033092.1	NC_056744.1	10	10	1842211721	NCBI sequence report chr_name	deposited record
+GCF_019279795.1	Primary Assembly	NC_056745.1	CM033093.1	NC_056745.1	11	11	1569859801	NCBI sequence report chr_name	deposited record
+GCF_019279795.1	Primary Assembly	NC_056746.1	CM033094.1	NC_056746.1	12	12	1577849408	NCBI sequence report chr_name	deposited record
+GCF_019279795.1	Primary Assembly	NC_056747.1	CM033095.1	NC_056747.1	13	13	1371727335	NCBI sequence report chr_name	deposited record
+GCF_019279795.1	Primary Assembly	NC_056748.1	CM033096.1	NC_056748.1	14	14	1172590850	NCBI sequence report chr_name	deposited record
+GCF_019279795.1	Primary Assembly	NC_056749.1	CM033097.1	NC_056749.1	15	15	863342500	NCBI sequence report chr_name	deposited record
+GCF_019279795.1	Primary Assembly	NC_056750.1	CM033098.1	NC_056750.1	16	16	882488833	NCBI sequence report chr_name	deposited record
+GCF_019279795.1	Primary Assembly	NC_056751.1	CM033099.1	NC_056751.1	17	17	836063838	NCBI sequence report chr_name	deposited record
+GCF_032362555.1	Primary Assembly	NC_083505.1	CM063549.1	NC_083505.1	2	2	13852929	NCBI sequence report chr_name	deposited record
+GCF_032362555.1	Primary Assembly	NC_083506.1	CM063550.1	NC_083506.1	3	3	13808907	NCBI sequence report chr_name	deposited record
+GCF_032362555.1	Primary Assembly	NC_083507.1	CM063551.1	NC_083507.1	4	4	13257997	NCBI sequence report chr_name	deposited record
+GCF_032362555.1	Primary Assembly	NC_083508.1	CM063552.1	NC_083508.1	5	5	13210027	NCBI sequence report chr_name	deposited record
+GCF_032362555.1	Primary Assembly	NC_083509.1	CM063553.1	NC_083509.1	6	6	12828998	NCBI sequence report chr_name	deposited record
+GCF_032362555.1	Primary Assembly	NC_083510.1	CM063554.1	NC_083510.1	7	7	12711348	NCBI sequence report chr_name	deposited record
+GCF_032362555.1	Primary Assembly	NC_083511.1	CM063555.1	NC_083511.1	8	8	12169293	NCBI sequence report chr_name	deposited record
+GCF_032362555.1	Primary Assembly	NC_083512.1	CM063556.1	NC_083512.1	9	9	12070805	NCBI sequence report chr_name	deposited record
+GCF_032362555.1	Primary Assembly	NC_083513.1	CM063557.1	NC_083513.1	10	10	12017879	NCBI sequence report chr_name	deposited record
+GCF_032362555.1	Primary Assembly	NC_083514.1	CM063558.1	NC_083514.1	11	11	11409249	NCBI sequence report chr_name	deposited record
+GCF_032362555.1	Primary Assembly	NC_083515.1	CM063559.1	NC_083515.1	12	12	11369407	NCBI sequence report chr_name	deposited record
+GCF_032362555.1	Primary Assembly	NC_083516.1	CM063560.1	NC_083516.1	13	13	11358819	NCBI sequence report chr_name	deposited record
+GCF_032362555.1	Primary Assembly	NC_083517.1	CM063561.1	NC_083517.1	14	14	11138648	NCBI sequence report chr_name	deposited record
+GCF_032362555.1	Primary Assembly	NC_083518.1	CM063562.1	NC_083518.1	15	15	10985285	NCBI sequence report chr_name	deposited record
+GCF_032362555.1	Primary Assembly	NC_083519.1	CM063563.1	NC_083519.1	16	16	10889328	NCBI sequence report chr_name	deposited record
+GCF_032362555.1	Primary Assembly	NC_083520.1	CM063564.1	NC_083520.1	17	17	10855998	NCBI sequence report chr_name	deposited record
+GCF_032362555.1	Primary Assembly	NC_083521.1	CM063565.1	NC_083521.1	18	18	10461456	NCBI sequence report chr_name	deposited record
+GCF_032362555.1	Primary Assembly	NC_083522.1	CM063566.1	NC_083522.1	19	19	10150257	NCBI sequence report chr_name	deposited record
+GCF_032362555.1	Primary Assembly	NC_083523.1	CM063567.1	NC_083523.1	20	20	9897538	NCBI sequence report chr_name	deposited record
+GCF_032362555.1	Primary Assembly	NC_083524.1	CM063568.1	NC_083524.1	21	21	9530203	NCBI sequence report chr_name	deposited record
+GCF_032362555.1	Primary Assembly	NC_083525.1	CM063569.1	NC_083525.1	22	22	9181651	NCBI sequence report chr_name	deposited record
+GCF_032362555.1	Primary Assembly	NC_083526.1	CM063570.1	NC_083526.1	23	23	7750926	NCBI sequence report chr_name	deposited record
+GCF_032362555.1	Primary Assembly	NC_083527.1	CM063571.1	NC_083527.1	24	24	7680998	NCBI sequence report chr_name	deposited record
+GCF_032362555.1	Primary Assembly	NC_083528.1	CM063572.1	NC_083528.1	25	25	7491031	NCBI sequence report chr_name	deposited record
+GCF_032362555.1	Primary Assembly	NC_083529.1	CM063573.1	NC_083529.1	26	26	7455998	NCBI sequence report chr_name	deposited record
+GCF_032362555.1	Primary Assembly	NC_083530.1	CM063574.1	NC_083530.1	27	27	6550365	NCBI sequence report chr_name	deposited record
+GCF_032362555.1	Primary Assembly	NC_083531.1	CM063575.1	NC_083531.1	28	28	5669631	NCBI sequence report chr_name	deposited record
+GCF_032362555.1	Primary Assembly	NC_083532.1	CM063576.1	NC_083532.1	29	29	5560791	NCBI sequence report chr_name	deposited record
+GCF_032362555.1	Primary Assembly	NC_083533.1	CM063577.1	NC_083533.1	30	30	4930998	NCBI sequence report chr_name	deposited record
+GCF_032362555.1	Primary Assembly	NC_083534.1	CM063578.1	NC_083534.1	31	31	4692789	NCBI sequence report chr_name	deposited record
+GCF_032362555.1	Primary Assembly	NC_083535.1	CM063580.1	NC_083535.1	Z	Z	14039998	NCBI sequence report chr_name	deposited record
+GCF_032362555.1	Primary Assembly	NC_083536.1	CM063579.1	NC_083536.1	W	W	12397051	NCBI sequence report chr_name	deposited record

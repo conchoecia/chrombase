@@ -333,29 +333,13 @@ def filter_scaffold_df_keep_chrs(df) -> pd.DataFrame:
         - DO NOT filter on "Chromosome" in the "assigned_molecule_location_type" column. This will remove linkage groups, which are also chromosome-scale scaffolds.
           Instead remove "Mitochondrion" entries from the "assigned_molecule_location_type" column.
     """
-    startdf = df.copy()
-    # get the most common assembly accession number in the df
-    assembly_accession = df["assembly_accession"].mode()[0]
-    start_length = len(df)
+    from nuclear import exclusion
 
-    # Remove mitochondria
-    if "assigned_molecule_location_type" in df.columns:
-        df = df[df["assigned_molecule_location_type"] != "Mitochondrion"]
-    if "role" in df.columns:
-        # remove things called "unplaced-scaffold" - these are non-chromosome-scale scaffolds for which the chromosome is uncertain
-        df = df[df["role"] != "unplaced-scaffold"]
-        # remove things called "alt-scaffold" - these are not the main scaffolds for the annotation
-        df = df[df["role"] != "alt-scaffold"]
-        # remove things that are called "unlocalized-scaffold", the chromosome to which these belond is known, but the location on the chromosome is not known
-        df = df[df["role"] != "unlocalized-scaffold"]
-    if "chr_name" in df.columns:
-        # remove chr_name Un
-        df = df[df["chr_name"] != "Un"]
-    # raise an error if the dataframe is empty - we expect there to be at least one chromosome-scale scaffold
-    if df.empty:
-        print("This was the startdf: \n{}".format(startdf), file = sys.stderr)
-        raise ValueError("The dataframe is empty after filtering for chromosome-scale scaffolds. The start length of the df was {}. The assembly_accession is {}".format(start_length, assembly_accession))
-    return df
+    mask = [not exclusion(row) for row in df.to_dict("records")]
+    retained = df.loc[mask].copy()
+    if retained.empty:
+        raise ValueError(f"No retained nuclear chromosome records for {df['assembly_accession'].iloc[0]}")
+    return retained
 
 def _polite_sleep(label, max_seconds=120):
     """
@@ -800,7 +784,7 @@ def download_unzip_genome(assembly_accession, output_dir, datasetsEx,
             with _download_package(assembly_accession, datasetsEx, "genome,seq-report") as package:
                 report_name = f"ncbi_dataset/data/{assembly_accession}/sequence_report.jsonl"
                 with _verified_member(package, report_name) as report:
-                    scaffold_df = _read_sequence_report(report, assembly_accession)
+                    scaffold_df = _read_sequence_report(report, assembly_accession, chrscale=False)
                 chr_df = filter_scaffold_df_keep_chrs(scaffold_df)
                 _write_chromosome_gzip(package, assembly_accession, chr_df, stage / outputs[2].name, threads)
                 scaffold_df.to_csv(stage / outputs[0].name, sep="\t", index=False)
