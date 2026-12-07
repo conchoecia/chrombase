@@ -11,6 +11,7 @@ and adds code to:
  - write observed_* TSV outputs
 """
 
+import argparse
 import re
 import csv
 from collections import defaultdict
@@ -203,10 +204,9 @@ def count_ncbi_rank(ncbi, metazoa_tid, rank):
 
 
 def main():
-    from ete4 import NCBITaxa  # explicit import per your request
-
-    # path to the merged.tsv you mentioned (leave as-is)
-    dfpath = "/lisc/scratch/molevo/dts/ODP_genomes/chrombase_20250827/odp_ncbi_genome_scraper/output/for_downloading_humanfilt/merged.tsv"
+    parser = argparse.ArgumentParser(description="Summarize taxonomic sampling in a Chrombase assembly table.")
+    parser.add_argument("table", nargs="?", default="merged.tsv", help="Input TSV (default: merged.tsv in the current directory).")
+    dfpath = parser.parse_args().table
     TAXID_COL = "Organism Taxonomic ID"
 
     # read table (safely read as strings)
@@ -220,6 +220,7 @@ def main():
     print(f"Parsed {len(taxids)} unique taxids from file (nulls ignored).")
 
     # initialize NCBI taxonomy (may download/build on first run)
+    from ete4 import NCBITaxa
     ncbi = NCBITaxa()
     try:
         metazoa_tid = ncbi.get_name_translator(['Metazoa']).get('Metazoa', [33208])[0]
