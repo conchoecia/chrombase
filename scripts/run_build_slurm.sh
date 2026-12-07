@@ -58,12 +58,17 @@ fi
 # while its job status thread is already running. The status thread then fails and the controller
 # waits forever, with nothing in its log. Removing the SLURM_* variables, which the plugin does anyway
 # after that sleep, avoids the race. Plugin 2.8.0 sets the run ID first.
+controller_cores=${SLURM_CPUS_PER_TASK:-2}
 for var in $(compgen -e | grep '^SLURM_'); do
+    case "$var" in
+        SLURM_CONF|SLURM_CONF_SERVER|SLURM_CLUSTERS) continue ;;
+    esac
     unset "$var"
 done
 
 snakemake --snakefile "$SNAKEFILE" \
     --executor slurm \
+    --local-cores "$controller_cores" \
     --jobs "${JOBS:-700}" \
     --resources download_slots="${DOWNLOAD_SLOTS:-25}" \
     --default-resources mem_mb=8000 runtime=60 \

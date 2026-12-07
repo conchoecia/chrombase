@@ -9,15 +9,17 @@ This python program contains functions that are used to download genomes from NC
     - GenDB_build_db_annotated_nonchr.snakefile
 """
 
+from contextlib import contextmanager
 import gzip
+import hashlib
 import io
-from io import StringIO
+import json
 import math
 import os
 import pandas as pd
 from random import randint
 import re
-import shlex
+from pathlib import Path
 import shutil
 import subprocess
 import sys
@@ -28,25 +30,14 @@ import zipfile
 
 # use the fasta package included with this repo
 snakefile_path = os.path.dirname(os.path.realpath(__file__))
-dependencies_path = os.path.join(snakefile_path, "../dependencies/fasta-parser")
+dependencies_path = os.path.join(snakefile_path, "../dependencies")
 sys.path.insert(1, dependencies_path)
 import fasta
 
 def create_directories_recursive_notouch(path):
-    """
-    Unlike os.makedirs, this function will not touch a directory if it already exists.
-    This is useful for snakemake because it will not re-run a rule if the output already exists.
-    """
-    parts = os.path.normpath(path).split(os.path.sep)
-    # An absolute path splits into an empty first part, and os.mkdir("") fails.
-    current_path = os.path.sep if os.path.isabs(path) else ""
+    """Create missing parents without changing the timestamps of existing directories."""
+    os.makedirs(path, exist_ok=True)
 
-    for part in parts:
-        if not part:
-            continue
-        current_path = os.path.join(current_path, part)
-        if not os.path.exists(current_path):
-            os.mkdir(current_path)
 
 def _double_per_attempt(first, attempt, cap):
     """
@@ -300,32 +291,32 @@ def download_assembly_scaffold_df(assembly_accession, datasetsEx, chrscale = Tru
     # launch it as a process from bash and collect the output to sys.stdout
     # ./datasets summary genome accession GCF_000001405.40 --report sequence --as-json-lines
     cmd = [datasetsEx, "summary", "genome", "accession", assembly_accession, "--report", "sequence", "--as-json-lines"] + _datasets_api_key_args()
-    p = ""
-    if chrscale:
-        # if we are downloading the chromosome-scale scaffolds, then we can pre-filter the non-chromosome-scale scaffolds
-        # add this to the command: | grep -v 'unplaced-scaffold'
-        cmd = " ".join(shlex.quote(x) for x in cmd) + " | grep -v 'unplaced-scaffold' | grep -v 'chr_name\":\"Un'"
-        print("Trying the following command: {}".format(_redact_api_key(cmd)), file = sys.stderr)
-        p = subprocess.Popen(cmd, shell = True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    else:
-        print("Trying the following command: {}".format(_redact_api_key(" ".join(cmd))), file = sys.stderr)
-        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    out, err = p.communicate()
-    err = _redact_api_key(err)
-    sys.stderr.write(err)
-    if p.returncode != 0:
-        raise ValueError("datasets summary for {} returned a non-zero exit code. Something went wrong. {}".format(assembly_accession, err))
-    # the output is json lines. Convert it to a pandas dataframe
-    json_buffer = StringIO(out)
-    df = pd.read_json(json_buffer, lines=True)
-    # return an error if the dataframe is empty
-    if df.empty:
-        raise ValueError("The dataframe is empty. This is probably because the assembly accession number you provided is not valid. {}".format(assembly_accession))
-    # return a dataframe if there are any values in the "assembly_accession" column that are not the same as the one we provided
-    if not df["assembly_accession"].unique()[0] == assembly_accession:
-        raise ValueError("The assembly accession number you provided is not valid. {}".format(assembly_accession))
-    # return the dataframe
-    return df
+    # Spool the report so a failed producer cannot pass through a successful filter.
+    # Only the retained rows need to fit in RAM.
+    with tempfile.TemporaryFile(mode="w+", encoding="utf-8") as report:
+        _run_datasets(cmd, stdout=report)
+        report.seek(0)
+        return _read_sequence_report(report, assembly_accession, chrscale)
+
+
+def _read_sequence_report(report, assembly_accession, chrscale=True):
+    rows = []
+    columns = {}
+    for line in report:
+        row = json.loads(line)
+        if row.get("assemblyAccession", row.get("assembly_accession")) != assembly_accession:
+            raise ValueError(f"Unexpected assembly in sequence report for {assembly_accession}")
+        chr_name = row.get("chrName", row.get("chr_name", ""))
+        if chrscale and (row.get("role") == "unplaced-scaffold" or str(chr_name).startswith("Un")):
+            continue
+        # Packaged JSON uses camelCase. Keep the established CLI/TSV column names.
+        for key in row.keys() - columns.keys():
+            columns[key] = re.sub(r"(?<!^)([A-Z])", r"_\1", key).lower()
+        rows.append({columns[key]: value for key, value in row.items()})
+    if not rows:
+        raise ValueError(f"Empty sequence report for {assembly_accession}")
+    return pd.DataFrame.from_records(rows)
+
 
 def filter_scaffold_df_keep_chrs(df) -> pd.DataFrame:
     """
@@ -366,13 +357,13 @@ def filter_scaffold_df_keep_chrs(df) -> pd.DataFrame:
         raise ValueError("The dataframe is empty after filtering for chromosome-scale scaffolds. The start length of the df was {}. The assembly_accession is {}".format(start_length, assembly_accession))
     return df
 
-def _polite_sleep(label):
+def _polite_sleep(label, max_seconds=120):
     """
     Wait a random amount of time before contacting NCBI, to space out the requests of many concurrent jobs.
     The maximum is 120 seconds by default. Set the environment variable CHROMBASE_MAX_SLEEP to lower it,
       or to 0 to skip the wait.
     """
-    max_sleep = int(os.environ.get("CHROMBASE_MAX_SLEEP", "120"))
+    max_sleep = min(max_seconds, int(os.environ.get("CHROMBASE_MAX_SLEEP", max_seconds)))
     if max_sleep <= 0:
         return
     sleeptime = randint(1, max_sleep)
@@ -393,188 +384,248 @@ def _redact_api_key(text):
     key = os.environ.get("NCBI_API_KEY", "")
     return text.replace(key, "<NCBI_API_KEY>") if key else text
 
-class _GzipTextWriter:
-    """
-    A text handle that writes a gzip file, through pigz when it is installed and through the
-      gzip module otherwise. Both use compression level 6, like `gzip` on the command line.
-    If the block inside `with` raises, the partial file is abandoned instead of finalized.
-    """
-    def __init__(self, path, threads = 1):
-        self.path = path
-        self.fileobj = open(path, "wb")
-        self.proc = None
-        if shutil.which("pigz"):
-            self.proc = subprocess.Popen(["pigz", "-p", str(max(1, threads)), "-6", "-c"],
-                                         stdin = subprocess.PIPE, stdout = self.fileobj, bufsize = 1 << 20)
-            self.handle = io.TextIOWrapper(self.proc.stdin, encoding = "utf-8", newline = "\n")
+def _run_datasets(cmd, stdout=None):
+    result = subprocess.run(cmd, stdout=stdout, stderr=subprocess.PIPE, text=True)
+    message = _redact_api_key(result.stderr)
+    sys.stderr.write(message)
+    if result.returncode:
+        raise OSError(f"datasets {cmd[1]} for {cmd[4]} exited {result.returncode}: {message}")
+
+
+@contextmanager
+def _download_package(accession, datasets, include):
+    with tempfile.TemporaryDirectory(prefix="chrombase_download_") as scratch:
+        archive = os.path.join(scratch, "package.zip")
+        _run_datasets([datasets, "download", "genome", "accession", accession, "--include",
+                       include, "--no-progressbar", "--filename", archive] + _datasets_api_key_args())
+        with zipfile.ZipFile(archive) as package:
+            yield package
+
+
+class _DigestReader(io.RawIOBase):
+    """Hash source bytes in blocks before newline conversion or FASTA filtering."""
+
+    def __init__(self, raw):
+        self.raw = raw
+        self.digest = hashlib.md5()
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        size = self.raw.readinto(buffer)
+        self.digest.update(memoryview(buffer)[:size])
+        return size
+
+
+@contextmanager
+def _verified_member(package, name):
+    """The caller reads the entire uncompressed member before the checksum is compared."""
+    names = package.namelist()
+    if names.count("md5sum.txt") != 1 or names.count(name) != 1:
+        raise ValueError(f"Expected one md5sum.txt and one {name} in the NCBI package")
+    checksums = []
+    with package.open("md5sum.txt") as manifest:
+        for line in manifest:
+            fields = line.decode().rstrip("\r\n").split(maxsplit=1)
+            if len(fields) != 2:
+                continue
+            digest, filename = fields
+            if filename.removeprefix("*").removeprefix("./") == name:
+                if not re.fullmatch(r"[a-fA-F0-9]{32}", digest):
+                    raise ValueError(f"Invalid MD5 entry for {name}")
+                checksums.append(digest.lower())
+    if len(checksums) != 1:
+        raise ValueError(f"Expected one MD5 entry for {name}, found {len(checksums)}")
+    with package.open(name) as source:
+        reader = _DigestReader(source)
+        with io.BufferedReader(reader, 1 << 20) as stream:
+            yield stream
+        actual = reader.digest.hexdigest()
+        if actual != checksums[0]:
+            raise ValueError(f"MD5 mismatch for {name}: expected {checksums[0]}, read {actual}")
+
+
+@contextmanager
+def _gzip_writer(path, threads):
+    with open(path, "wb") as output:
+        pigz = shutil.which("pigz")
+        if pigz is None:
+            with gzip.GzipFile(fileobj=output, mode="wb", compresslevel=6, mtime=0) as stream:
+                with io.BufferedWriter(stream, 1 << 20) as buffered:
+                    yield buffered
         else:
-            gz = gzip.GzipFile(fileobj = self.fileobj, mode = "wb", compresslevel = 6)
-            self.handle = io.TextIOWrapper(gz, encoding = "utf-8", newline = "\n")
+            with subprocess.Popen([pigz, "-p", str(max(1, threads)), "-6", "-c"],
+                                  stdin=subprocess.PIPE, stdout=output) as proc:
+                with proc.stdin as stream:
+                    yield stream
+                if proc.wait():
+                    raise OSError(f"pigz exited {proc.returncode} while writing {path}")
+        output.flush()
+        os.fsync(output.fileno())
 
-    def write(self, text):
-        self.handle.write(text)
 
-    def __enter__(self):
-        return self
+def _verify_filtered_gzip(path, expected_digest):
+    digest = hashlib.md5()
+    with gzip.open(path, "rb") as compressed:
+        for block in iter(lambda: compressed.read(1 << 20), b""):
+            digest.update(block)
+    if digest.digest() != expected_digest:
+        raise ValueError(f"Filtered FASTA checksum mismatch after decompressing {path}")
 
-    def __exit__(self, exc_type, exc, tb):
-        if exc_type is None:
-            self.handle.close()
-            if self.proc is not None and self.proc.wait() != 0:
-                self.fileobj.close()
-                raise IOError("pigz exited with code {} while writing {}".format(self.proc.returncode, self.path))
-        else:
-            try:
-                self.handle.close()
-            except Exception:
-                pass
-            if self.proc is not None:
-                self.proc.kill()
-                self.proc.wait()
-        self.fileobj.close()
-        return False
 
-def _write_selected_scaffolds(handle, out, lengths_by_col, assembly_accession, wrap = 80):
-    """
-    Streams a fasta file handle and writes only the chromosome-scale scaffolds to `out`.
-    The output of each record is the same as fasta.Record.format(wrap=80): the header as
-      '>id description' and the sequence wrapped to 80 columns.
+def _scaffold_lookup(df):
+    """Map both NCBI accession namespaces to one expected sequence per report row."""
+    lengths = {}
+    aliases = {}
+    for row in df.itertuples(index=False):
+        names = [name for name in (getattr(row, "genbank_accession", None),
+                                    getattr(row, "refseq_accession", None))
+                 if isinstance(name, str) and name]
+        if not names or any(name in aliases for name in names):
+            raise ValueError(f"Missing or ambiguous scaffold accession in sequence report: {names}")
+        length = pd.to_numeric(row.length)
+        if pd.isna(length) or length <= 0 or length % 1:
+            raise ValueError(f"Invalid sequence length for {names[0]}: {length}")
+        lengths[names[0]] = int(length)
+        for name in names:
+            aliases[name] = names[0]
+    return aliases, lengths
 
-    Inputs:
-      - handle:         a text handle of the NCBI genomic fasta file
-      - out:            a text handle to write to
-      - lengths_by_col: {"genbank_accession": {scaffold: length}, "refseq_accession": {...}}. The first
-                        header found in one of these decides which naming the fasta file uses.
-      - assembly_accession: only used in messages
-    Returns:
-      - the dictionary of {scaffold: expected length} that was used, and the set of scaffolds written
-    """
-    wanted  = None    # {scaffold: expected length} of the column that matches the fasta headers
-    seen    = set()
-    name    = None    # the scaffold currently being written, None while skipping a record
-    carry   = ""      # sequence not yet written because it is shorter than a full line
-    seqlen  = 0
 
-    def finish_record(name, carry, seqlen):
+def _write_selected_scaffolds(handle, write, aliases, lengths, accession, wrap=80):
+    """Write selected FASTA records at 80 columns, keeping only a partial line in memory."""
+    seen = set()
+    selected = None
+    count = 0
+    carry = ""
+
+    def finish_record():
+        if selected is None:
+            return
+        if count != lengths[selected]:
+            raise ValueError(f"Length mismatch for {accession} {selected}: "
+                             f"sequence report says {lengths[selected]} bp, FASTA has {count} bp")
         if carry:
-            out.write(carry + "\n")
-        # The lengths in the sequence report do not always match, see https://github.com/ncbi/datasets/issues/301
-        if seqlen != wanted[name]:
-            print("WARNING: scaffold {} of {} is {} bp in the fasta file but {} bp in the sequence report.".format(
-                  name, assembly_accession, seqlen, wanted[name]), file = sys.stderr)
+            write(carry + "\n")
 
-    for line in handle:
+    for line in iter(lambda: handle.readline(1 << 20), ""):
         if line.startswith(">"):
-            if name is not None:
-                finish_record(name, carry, seqlen)
-            thisid = line.split()[0][1:]
-            name = None
-            if wanted is None:
-                for thiscol, lengths in lengths_by_col.items():
-                    if thisid in lengths:
-                        wanted = lengths
-                        break
-            if (wanted is not None) and (thisid in wanted):
-                if thisid in seen:
-                    raise ValueError("The scaffold {} appears twice in the fasta file of {}. Something went wrong.".format(thisid, assembly_accession))
-                seen.add(thisid)
-                name   = thisid
-                desc   = line[len(thisid) + 1:].strip()
-                out.write(">{} {}\n".format(thisid, desc) if desc else ">{}\n".format(thisid))
-                carry  = ""
-                seqlen = 0
-        elif name is not None:
-            seq = line.rstrip()
-            seqlen += len(seq)
-            carry  += seq
-            if len(carry) >= wrap:
-                full = len(carry) - (len(carry) % wrap)
-                for i in range(0, full, wrap):
-                    out.write(carry[i:i + wrap] + "\n")
-                carry = carry[full:]
-    if name is not None:
-        finish_record(name, carry, seqlen)
-    return wanted, seen
+            finish_record()
+            if len(line) == 1 << 20 and not line.endswith("\n"):
+                raise ValueError(f"Oversized FASTA header in {accession}")
+            fields = line[1:].strip().split(maxsplit=1)
+            if not fields:
+                raise ValueError(f"Empty FASTA header in {accession}")
+            selected = aliases.get(fields[0])
+            if selected is not None:
+                if selected in seen:
+                    raise ValueError(f"Duplicate chromosome {fields[0]} in {accession}")
+                seen.add(selected)
+                write(">" + " ".join(fields) + "\n")
+                count = 0
+                carry = ""
+        elif selected is not None:
+            sequence = line.rstrip()
+            count += len(sequence)
+            sequence = carry + sequence
+            end = len(sequence) - len(sequence) % wrap
+            for start in range(0, end, wrap):
+                write(sequence[start:start + wrap] + "\n")
+            carry = sequence[end:]
+    finish_record()
+    missing = lengths.keys() - seen
+    if missing:
+        raise ValueError(f"Missing chromosomes in the FASTA for {accession}: {sorted(missing)}")
 
-def download_chr_scale_genome(chr_df, datasetsEx, out_fasta_gz, threads = 1):
-    """
-    NOTE: until https://github.com/ncbi/datasets/issues/298 IS FIXED we download the entire genome and filter it ourselves.
-    This function takes in a dataframe of known chromosome-scale scaffolds for a specific assembly accession number,
-      downloads the genome from NCBI, and writes only those scaffolds to a gzipped fasta file.
-    It replaces download_chr_scale_genome_from_df_WORKING, which unpacked the zip and wrote an uncompressed
-      .chr.fasta next to the database files. When a job was killed, those were left behind.
 
-    How it works:
-      - The zip is downloaded into a temporary directory under $TMPDIR (job-local on SLURM). The directory
-        is removed when the function exits, whether it succeeds or fails.
-      - The genomic fasta is read straight out of the zip one line at a time. Nothing is unpacked, and the
-        RAM needed does not grow with chromosome length.
-      - The scaffolds are compressed as they are written, into the temporary directory. The finished file
-        is copied to out_fasta_gz only after all of the checks pass.
-
-    Special checks that are made along the way to make sure we get exactly what is needed:
-      - Every chromosome-scale scaffold in chr_df is written exactly once, and nothing else is written.
-      - Scaffolds whose length differs from the "length" column are reported on stderr.
-
-    Inputs:
-        - chr_df:       a pandas dataframe containing only the chromosome-scale scaffolds
-        - datasetsEx:   path to the NCBI datasets executable
-        - out_fasta_gz: path of the gzipped fasta file to write
-        - threads:      number of compression threads
-    Outputs:
-        - Outputs 0 if the function completes successfully.
-    """
-    # get the most common value of the assembly_accession column
-    assembly_accession = chr_df["assembly_accession"].mode()[0]
-    _polite_sleep("download the genome assembly for {}".format(assembly_accession))
-
-    lengths_by_col = {}
-    for thiscol in ["genbank_accession", "refseq_accession"]:
-        if thiscol in chr_df.columns:
-            lengths_by_col[thiscol] = dict(zip(chr_df[thiscol].tolist(), chr_df["length"].tolist()))
-
-    workdir = tempfile.mkdtemp(prefix = "chrombase_{}_".format(assembly_accession))
-    try:
-        # DOWNLOAD THE ASSEMBLY
-        outzip = os.path.join(workdir, "{}.zip".format(assembly_accession))
-        cmd = [datasetsEx, "download", "genome", "accession", assembly_accession,
-               "--include", "genome", "--no-progressbar", "--filename", outzip] + _datasets_api_key_args()
-        print("the command is {}".format(_redact_api_key(" ".join(cmd))), file = sys.stderr)
-        p = subprocess.run(cmd, stdout = subprocess.PIPE, stderr = subprocess.PIPE, text = True)
-        sys.stdout.write(p.stdout)
-        sys.stderr.write(_redact_api_key(p.stderr))
-        if p.returncode != 0:
-            raise ValueError("The datasets executable for {} returned a non-zero exit code. Something went wrong. {}".format(assembly_accession, _redact_api_key(p.stderr)))
-        if not os.path.exists(outzip):
-            raise ValueError("The output zip file does not exist. Something went wrong with the download. {}".format(outzip))
-
-        # WRITE THE CHROMOSOME-SCALE SCAFFOLDS. The main assembly file is called GCF_905220415.1_{something}_genomic.fna
-        tmp_gz = os.path.join(workdir, os.path.basename(out_fasta_gz))
-        with zipfile.ZipFile(outzip) as zf:
-            prefix  = "ncbi_dataset/data/{}/".format(assembly_accession)
-            members = [x for x in zf.namelist() if x.startswith(prefix) and x.endswith("_genomic.fna")]
-            if len(members) != 1:
-                raise IOError("For Assembly Accession {}, expected one {}*_genomic.fna in the download but found {}.".format(assembly_accession, prefix, members))
-            with zf.open(members[0]) as raw, _GzipTextWriter(tmp_gz, threads) as out:
-                handle = io.TextIOWrapper(io.BufferedReader(raw, 1 << 20), encoding = "utf-8")
-                wanted, seen = _write_selected_scaffolds(handle, out, lengths_by_col, assembly_accession)
-
-        if wanted is None:
-            raise ValueError("We didn't find any scaffolds in the fasta file that were in the dataframe. Something went wrong. Assembly accession: {}".format(assembly_accession))
-        missing = set(wanted) - seen
-        if missing:
-            raise ValueError("These chromosome-scale scaffolds of {} were not in the downloaded fasta file: {}".format(assembly_accession, sorted(missing)))
-        if len(seen) != len(chr_df):
-            raise ValueError("The number of scaffolds in the output fasta file is not the same as the number of scaffolds in the input dataframe. Something went wrong. Assembly acession: {}".format(assembly_accession))
-
-        # MOVE THE FINISHED FILE INTO THE DATABASE
-        outdir = os.path.dirname(out_fasta_gz)
-        if outdir:
-            os.makedirs(outdir, exist_ok = True)
-        shutil.copyfile(tmp_gz, out_fasta_gz)
-    finally:
-        shutil.rmtree(workdir, ignore_errors = True)
+def download_chr_scale_genome(chr_df, datasetsEx, out_fasta_gz, threads=1):
+    """Verify the complete source FASTA and the staged chromosome gzip, then publish it."""
+    accession, = chr_df["assembly_accession"].unique()
+    _polite_sleep(f"download the genome assembly for {accession}")
+    output = Path(out_fasta_gz)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output.parent, prefix=".chrombase-fasta-") as tmp:
+        staged = Path(tmp) / output.name
+        with _download_package(accession, datasetsEx, "genome") as package:
+            _write_chromosome_gzip(package, accession, chr_df, staged, threads)
+        os.replace(staged, output)
     return 0
+
+
+def _write_chromosome_gzip(package, accession, chr_df, staged, threads):
+    aliases, lengths = _scaffold_lookup(chr_df)
+    prefix = f"ncbi_dataset/data/{accession}/"
+    members = [n for n in package.namelist() if n.startswith(prefix) and n.endswith("_genomic.fna")]
+    if len(members) != 1:
+        raise ValueError(f"Expected one genomic FASTA for {accession}, found {members}")
+    digest = hashlib.md5()
+    with _verified_member(package, members[0]) as raw, _gzip_writer(staged, threads) as out:
+        def write(text):
+            data = text.encode("utf-8")
+            digest.update(data)
+            out.write(data)
+
+        with io.TextIOWrapper(raw, encoding="utf-8") as fasta_in:
+            _write_selected_scaffolds(fasta_in, write, aliases, lengths, accession)
+    _verify_filtered_gzip(staged, digest.digest())
+
+
+def _publish_staged(stage, outputs):
+    """Replace each complete file, rolling back earlier replacements on a later failure."""
+    for output in outputs:
+        # Surface delayed filesystem write errors before replacing any previous output.
+        with (stage / output.name).open("rb") as staged:
+            os.fsync(staged.fileno())
+    published = []
+    try:
+        for output in outputs:
+            previous = stage / (output.name + ".previous")
+            if output.exists():
+                os.link(output, previous)
+            os.replace(stage / output.name, output)
+            published.append((output, previous))
+    except OSError:
+        for output, previous in reversed(published):
+            if previous.exists():
+                os.replace(previous, output)
+            else:
+                output.unlink()
+        raise
+
+
+def publish_download(verified, outputs):
+    """Preserve verified inputs for Snakemake retries until it removes the temp directory."""
+    with tempfile.TemporaryDirectory(dir=outputs[0].parent, prefix=".chrombase-publish-") as tmp:
+        stage = Path(tmp)
+        for output in outputs:
+            os.link(verified / output.name, stage / output.name)
+        _publish_staged(stage, outputs)
+
+
+def shortest_protein_scaffold(scaffolds, names):
+    aliases, lengths = _scaffold_lookup(scaffolds)
+    missing = names - aliases.keys()
+    if not names or missing:
+        raise ValueError(f"Protein scaffold IDs could not be matched to the sequence report: {sorted(missing)}")
+    return min(lengths[aliases[name]] for name in names)
+
+
+def download_annotations(accession, datasets, protein, gff):
+    _polite_sleep(f"download annotations for {accession}", max_seconds=10)
+    outputs = [Path(protein), Path(gff)]
+    outputs[0].parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=outputs[0].parent, prefix=".chrombase-annotations-") as tmp:
+        stage = Path(tmp)
+        with _download_package(accession, datasets, "protein,gff3") as package:
+            for filename, output in zip(("protein.faa", "genomic.gff"), outputs):
+                name = f"ncbi_dataset/data/{accession}/{filename}"
+                with _verified_member(package, name) as raw, (stage / output.name).open("wb") as dst:
+                    shutil.copyfileobj(raw, dst, 1 << 20)
+                    if dst.tell() == 0:
+                        raise ValueError(f"Empty annotation file {name}")
+        _publish_staged(stage, outputs)
+
 
 def download_chr_scale_genome_from_df(chr_df, datasetsEx, output_dir):
     """
@@ -739,24 +790,22 @@ def download_unzip_genome(assembly_accession, output_dir, datasetsEx,
     assembly_accession = assembly_accession.strip()
 
     if chrscale:
-        scaffold_df = download_assembly_scaffold_df(assembly_accession, datasetsEx, chrscale = True)
-        # we're going to save a file to a directory. First, make sure that the directory exists.
-        create_directories_recursive_notouch(output_dir)
-        # Originally, I was going to first check if the scaffold_df was already saved to output_dir.
-        #  Then, I thought this would be a bad idea because the entry could change on NCBI's end, in which case it is best to download the scaffold info every time.
-        scaffold_df_filepath = os.path.join(output_dir, assembly_accession + ".scaffold_df.all.tsv")
-        # save the scaffold_df to a file
-        scaffold_df.to_csv(scaffold_df_filepath, sep="\t", index=False)
-        # Now we just get the chromosome-scale scaffolds
-        chr_df = filter_scaffold_df_keep_chrs(scaffold_df)
-        chr_df_filepath = os.path.join(output_dir, assembly_accession + ".scaffold_df.chr.tsv")
-        chr_df.to_csv(chr_df_filepath, sep="\t", index=False)
-        # Download the genome and keep only the chromosome-scale scaffolds
-        out_fasta_gz = os.path.join(output_dir, assembly_accession + ".chr.fasta.gz")
-        download_chr_scale_genome(chr_df, datasetsEx, out_fasta_gz, threads = threads)
-        # check that there is a file in the output
-        if not os.path.exists(out_fasta_gz):
-            raise IOError("The output fasta file does not exist. Something went wrong with the download. {}".format(out_fasta_gz))
+        output_dir = Path(output_dir)
+        output_dir.mkdir(parents=True, exist_ok=True)
+        outputs = [output_dir / (assembly_accession + suffix) for suffix in
+                   (".scaffold_df.all.tsv", ".scaffold_df.chr.tsv", ".chr.fasta.gz")]
+        _polite_sleep(f"download the genome and sequence report for {assembly_accession}")
+        with tempfile.TemporaryDirectory(dir=output_dir, prefix=".chrombase-genome-") as tmp:
+            stage = Path(tmp)
+            with _download_package(assembly_accession, datasetsEx, "genome,seq-report") as package:
+                report_name = f"ncbi_dataset/data/{assembly_accession}/sequence_report.jsonl"
+                with _verified_member(package, report_name) as report:
+                    scaffold_df = _read_sequence_report(report, assembly_accession)
+                chr_df = filter_scaffold_df_keep_chrs(scaffold_df)
+                _write_chromosome_gzip(package, assembly_accession, chr_df, stage / outputs[2].name, threads)
+                scaffold_df.to_csv(stage / outputs[0].name, sep="\t", index=False)
+                chr_df.to_csv(stage / outputs[1].name, sep="\t", index=False)
+            _publish_staged(stage, outputs)
     else:
         # The genome is not chromsome-scale, or we want to download every scaffold.
         pass

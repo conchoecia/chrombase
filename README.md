@@ -10,7 +10,7 @@ Developed and tested on Ubuntu and variants of Red Hat Linux.
 Your working environment should have the following tools installed:
 - `git`
 - `make`
-- `snakemake`
+- Snakemake 9.14.0 or later for the chromosome build workflows
 - `python3`
 - `ete4`
 
@@ -43,11 +43,11 @@ dependencies needed to run the download and processing pipelines.
 
 - `src/GenDB.py` – helper functions for downloading assemblies and
   preparing FASTA files.
-- `src/GenDB_build_db_annotated_chr.snakefile` – workflow for annotated
+- `chrombase_build_db_annotated_chr.snakefile` – workflow for annotated
   chromosome-scale genomes.
-- `src/GenDB_build_db_unannotated_chr.snakefile` – workflow for
+- `chrombase_build_db_unannotated_chr.snakefile` – workflow for
   unannotated chromosome-scale genomes.
-- `src/GenDB_scrape_genomes_NCBI.snakefile` – utility rules for fetching
+- `chrombase_scrape_genomes_NCBI.snakefile` – utility rules for fetching
   data from NCBI.
 
 ## Running a workflow
@@ -57,10 +57,10 @@ database of annotated or unannotated chromosome-scale genomes:
 
 ```bash
 # annotated assemblies
-snakemake -s src/GenDB_build_db_annotated_chr.snakefile --cores <n>
+snakemake -s chrombase_build_db_annotated_chr.snakefile --cores <n>
 
 # unannotated assemblies
-snakemake -s src/GenDB_build_db_unannotated_chr.snakefile --cores <n>
+snakemake -s chrombase_build_db_unannotated_chr.snakefile --cores <n>
 ```
 
 The workflows rely on the NCBI `datasets` and `dataformat` command-line
@@ -90,12 +90,33 @@ A finished genome directory holds only these files:
   `.yaml.part`
 - unannotated: `.chr.fasta.gz`, `_annotated_with_<LG>.pep.gz`,
   `_annotated_with_<LG>.chrom.gz`, the two `.scaffold_df` tables and
-  `.yaml.part`, plus `mapped_reads/<acc>/<LG>_to_<acc>.filt.paf`
+  `_annotated_with_<LG>.yaml.part`, plus `mapped_reads/<acc>/<LG>_to_<acc>.filt.paf`
 
-NCBI downloads are staged in `$TMPDIR` and removed when the job ends, so an
-interrupted job does not leave data packages or uncompressed FASTA files in
-the database. Raw miniprot alignments are deleted once they have been
-filtered.
+### Download verification and temporary disk use
+
+For each assembly, Chrombase downloads the sequence report and genomic FASTA
+in one NCBI ZIP in `$TMPDIR`. It verifies the report’s MD5 before selecting
+chromosomes. It compares the MD5 of the complete uncompressed member,
+including excluded scaffolds, with the entry for that exact path in the
+package’s `md5sum.txt`. Each selected chromosome must appear once and match
+its reported length. Chrombase also hashes the filtered FASTA as it writes
+the gzip, then decompresses the staged file and checks those bytes against
+the second digest. The annotated workflow checks the protein and GFF members
+against their own manifest entries.
+
+A failed download or validation leaves the previous FASTA and both scaffold
+tables in place. A successful download stages its outputs on the database
+filesystem. The controller publishes each file by atomic rename and rolls
+back earlier renames if a later one raises an error. Readers can briefly see
+files from two generations during the group of renames. A hard kill in that
+interval can require a rerun with `--rerun-incomplete`.
+
+For a fresh build, budget for one NCBI ZIP in scratch and one filtered gzip
+on the database filesystem per concurrent genome download. The uncompressed
+genomic FASTA is streamed. During a forced refresh the old genome remains
+on disk and Snakemake can also temporarily back it up under `.snakemake`.
+Protein and GFF staging uses their uncompressed sizes. Raw miniprot
+alignments are removed after filtering.
 
 ## Database size
 

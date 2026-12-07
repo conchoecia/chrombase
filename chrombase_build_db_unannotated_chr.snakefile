@@ -134,53 +134,21 @@ rule all:
         #expand(config["tool"] + "/output/source_data/unannotated_genomes/{assemAnn}/{assemAnn}_annotated_with_{LG_name}.pep.gz",
         #       assemAnn=config["assemAnn"], LG_name=LG_to_db_directory_dict.keys()),
 
-rule dlChrs:
-    """
-    We have selected the unannotated genomes to download.
-    For these genomes we need to find a way to annotate them.
-
-    To specifically download the chromosome-scale scaffolds, there is a series of commands with the NCBI datasets tool.
-      I found this set of instructions after opening a ticket on NCBI's github page: https://github.com/ncbi/datasets/issues/298
-
-    Notes:
-      - 12-31-2023 - Using the command line had too many edge cases that didn't work, so I resorted to using python to do a more careful job.
-        This verifies that the files are downloaded and unzipped correctly, and contain all of the expected sequences.
-        Therefore, we do not need additional verification steps for the assembly file.
-      - 2026-09 - The NCBI package is downloaded to the job's $TMPDIR and the chromosomes are streamed
-        straight into .chr.fasta.gz. This replaces the separate gzip_fasta_file rule, so a job that dies
-        no longer leaves an unpacked package, an uncompressed .chr.fasta or a half-written .gz in the database.
-    """
-    output:
-       fasta   = ensure(config["tool"] + "/output/source_data/unannotated_genomes/{assemAnn}/{assemAnn}.chr.fasta.gz", non_empty=True),
-       allscaf = config["tool"] + "/output/source_data/unannotated_genomes/{assemAnn}/{assemAnn}.scaffold_df.all.tsv",
-       chrscaf = config["tool"] + "/output/source_data/unannotated_genomes/{assemAnn}/{assemAnn}.scaffold_df.chr.tsv"
-    retries: 3
-    params:
-        datasets = os.path.join(bin_path, "datasets"),
-        outdir   = config["tool"] + "/output/source_data/unannotated_genomes/{assemAnn}/",
-    threads: 4 # compression threads
-    resources:
-        mem_mb  = GenDB.dlChrs_get_mem_mb,
-        runtime = lambda wildcards, attempt: GenDB.dlChrs_get_runtime(config["assemAnn_to_scaflen"][wildcards.assemAnn], attempt),
-        download_slots = 1
-    run:
-        result = GenDB.download_unzip_genome(wildcards.assemAnn, params.outdir,
-                                             params.datasets, chrscale = True,
-                                             threads = threads)
-        if result != 0:
-            raise ValueError("The download of the genome {} failed.".format(wildcards.assemAnn))
+genome_dir = config["tool"] + "/output/source_data/unannotated_genomes/{assemAnn}"
+include: "scripts/chromosome_download.smk"
 
 rule generate_LG_fasta_sequence:
     """
     Currently, in the LG database, the sequences are only available as alignments.
     Here, we just concatenate all of the alignments, then strip the gaps.
 
-    The input is the aligned/ directory, not the whole LG database directory. odp writes index files
+    Track the aligned FASTAs individually and the directory for additions or removals. odp writes index files
       such as {LG_name}.hmm.ssi into the LG database directory. That updates the directory's modification
       time, which made the LG protein file, and therefore every miniprot mapping, look out of date.
     """
     input:
-        aligned = lambda wildcards: os.path.join(LG_to_db_directory_dict[wildcards.LG_name], "aligned")
+        aligned = lambda wc: os.path.join(LG_to_db_directory_dict[wc.LG_name], "aligned"),
+        fastas = lambda wc: sorted(Path(LG_to_db_directory_dict[wc.LG_name], "aligned").glob("*.fasta"))
     output:
         fasta = config["tool"] + "/input/LG_proteins/{LG_name}.fasta"
     resources:
@@ -189,8 +157,8 @@ rule generate_LG_fasta_sequence:
     threads: 1
     run:
         with open(output.fasta, "w") as o:
-            for fastafile in os.listdir(input.aligned):
-                for record in fasta.parse(os.path.join(input.aligned, fastafile)):
+            for fastafile in input.fastas:
+                for record in fasta.parse(fastafile):
                     o.write(">{}\n{}\n".format(record.id, record.seq.replace("-", "")))
 
 rule miniprot:
@@ -199,7 +167,6 @@ rule miniprot:
     Doing it this way prevents keeping a ton of temporary data on the hard drive.
     It is kind of wonky in that it may crash a few times before it works, but it eventually
       works as the amount of ram increases with each run.
-    Subsequent jobs are usually scheduled on the same nodes, so the index files are often still there.
     """
     input:
         pep    = config["tool"] + "/input/LG_proteins/{LG_name}.fasta",
@@ -209,8 +176,6 @@ rule miniprot:
         paf  = temp(config["tool"] + "/output/mapped_reads/{assemAnn}/{LG_name}_to_{assemAnn}.paf")
     threads: 8
     retries: 8
-    params:
-        mpi_suffix = "{LG_name}_{assemAnn}.filt.fasta.gz.mpi" # this is the temporary index file
     resources:
         tmpdir  = config["tempdir"], # the place where the temporary index file will be stored
         # The RAM usage blows up during indexing and grows with genome size, so the first request is scaled to the assembly length.
@@ -220,23 +185,10 @@ rule miniprot:
             ))
     shell:
         """
-        INDEXFILE=$TMPDIR/{params.mpi_suffix}
-        # don't index if the file already exists
-        if [ ! -f ${{INDEXFILE}} ]; then
-            # INDEXING step
-            echo "Indexing the genome: Genome {wildcards.assemAnn} for LG {wildcards.LG_name}"
-            miniprot -t {threads} -d ${{INDEXFILE}} {input.genome}
-        fi
-
-        # MAPPING step
-        echo ""
-        echo "Mapping the proteins to the genome. {wildcards.LG_name} to {wildcards.assemAnn}"
-        miniprot -t {threads} ${{INDEXFILE}} {input.pep} > {output.paf}
-
-        # REMOVE the index
-        echo ""
-        echo "Removing the index file: ${{INDEXFILE}}"
-        rm ${{INDEXFILE}}
+        workdir=$(mktemp -d "${{TMPDIR:-/tmp}}/chrombase-miniprot.XXXXXX")
+        trap 'rm -rf "$workdir"' EXIT
+        miniprot -t {threads} -d "$workdir/genome.mpi" {input.genome:q}
+        miniprot -t {threads} "$workdir/genome.mpi" {input.pep:q} > {output.paf:q}
         """
 
 rule filter_paf_for_longer_scaffold:
