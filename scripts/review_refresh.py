@@ -24,7 +24,7 @@ def main():
     apply = commands.add_parser("confirm", help="Write a buildable selection from the reviewed plan.")
     apply.add_argument("plan", type=Path)
     group = apply.add_mutually_exclusive_group(required=True)
-    group.add_argument("--selected", action="store_true", help="Apply only rows marked yes.")
+    group.add_argument("--selected", action="store_true", help="Apply rows marked yes or both.")
     group.add_argument("--all", action="store_true", help="Explicitly approve every proposed change.")
     apply.add_argument("--out", required=True, type=Path)
     args = parser.parse_args()

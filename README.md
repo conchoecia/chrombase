@@ -184,17 +184,45 @@ python scripts/review_refresh.py plan --current "$CURRENT_SNAPSHOT" \
 
 Open `review-january/changes.tsv`. Each row names the organism, old and proposed accession and route, and reported whole-assembly spans in bases where available. Updates, rollbacks, changes of annotation route and unambiguous switches between paired NCBI records appear as single decisions. Additions and departures with no established counterpart appear separately. Distinct individuals or haplotypes can have the same species name.
 
-Every row starts with `apply=no`. Set it to `yes` for the changes you want, save as tab-separated text, and confirm the selection.
+Every row starts with `apply=no`. Set it to `yes` for the changes you want. For a version change or a switch between distinct paired accessions, `both` keeps the old assembly active and adds its successor. Save the table and confirm the selection.
 
 ```bash
 python scripts/review_refresh.py confirm review-january --selected --out approved-january
 ```
 
-Use `--all` in place of `--selected` to approve the entire preview. Set `selection_snapshot` in each build config to the absolute path of `approved-january/selection.json`, replacing the old selector. Run the usual build commands for the affected routes. A switch between routes takes effect across the database once both builds finish. The confirmation stores the exact decisions and file hashes. A change to either input between preview and confirmation requires a fresh plan. A plan approved against a different installed membership cannot replace the current one.
+Use `--all` in place of `--selected` to approve the entire preview, honoring rows marked `both`. Set `selection_snapshot` in each build config to the absolute path of `approved-january/selection.json`, replacing the old selector. Run the usual build commands for the affected routes. A switch between routes takes effect across the database once both builds finish. The confirmation stores the exact decisions and file hashes. A change to either input between preview and confirmation requires a fresh plan. A plan approved against a different installed membership cannot replace the current one.
 
 For older builds, use `--current-tsvs ANNOTATED.tsv UNANNOTATED.tsv` or `--candidate-tsvs ANNOTATED.tsv UNANNOTATED.tsv` for either side. Where temporary unannotated exclusions were applied, pass their corresponding `--current-ignore` or `--candidate-ignore` file. Use the last confirmed snapshot as the current input for the next refresh after a partial approval. Assemblies kept at the same version and route retain their current metadata row. Approved replacements and additions use the candidate row.
 
 This review covers membership by assembly version and annotation route. Existing files for retired versions stay on disk for pinned analyses. Use the normal Snakemake dry run (`-n`) to inspect individual jobs, such as repairing missing products at the same accession.
+
+## Keep named database releases
+
+Publish the working database before applying a refresh when an analysis needs to retain its exact inputs. A named release captures the ODP manifest for each configured route or marker set, its versioned genome FASTAs, protein files and chromosome coordinate tables. The manifest inside the release points to those frozen files. When a build supplied a selection receipt, the release also preserves that receipt, its route TSV and any recorded selection snapshot and refresh decisions. Older ODP manifests can be published without a receipt.
+
+For example, put this in `releases.yaml` in the directory from which you run Snakemake. Use the filesystem on which the archive should live for `release_store`. Keep the store and its releases together at that path, because downstream ODP manifests contain absolute paths.
+
+```yaml
+release_store: /path/to/chrombase-archive
+release_name: paper-2025-09-06
+manifests:
+  annotated: /path/to/GenDB_annotated_chr/NCBI_odp_db.annotated.chr.yaml
+  BCnSSimakov2022: /path/to/GenDB_unannotated_chr/NCBI_odp_db.unannotated.BCnSSimakov2022.yaml
+```
+
+```bash
+smk="$CHROMBASE/chrombase_releases.snakefile"
+snakemake -s "$smk" plan_release    --cores 1 --configfile releases.yaml
+snakemake -s "$smk" publish_release --cores 1 --configfile releases.yaml
+snakemake -s "$smk" verify_release  --cores 1 --configfile releases.yaml
+snakemake -s "$smk" list_releases   --cores 1 --configfile releases.yaml
+```
+
+Point a downstream analysis at `/path/to/chrombase-archive/releases/paper-2025-09-06/manifests/annotated.yaml` or the corresponding marker-set YAML. A completed release has a `release.json` recording the files and their SHA-256 checksums. A second release uses a new `release_name`. Publishing the same name and inputs is repeatable. Changing the contents under an existing name fails, including with `--forceall`. Reading and verifying an old release requires only the archive.
+
+`plan_release` reports the logical input size and the bytes whose contents need checking. The store keeps one read-only object per distinct SHA-256 and hard-links those objects to the original filenames inside each release. Working files stay independent. On filesystems supporting copy-on-write cloning, the first release can initially share physical data blocks with the working copy. On other filesystems, budget up to one additional copy of each distinct input for the first release. Subsequent releases share identical archived data even when filenames change. `verify_release` rereads the archived data to check integrity.
+
+The publisher stages the release on the archive filesystem and makes it visible after validating its inputs. If a job is killed, the next publication recovers its staging space and preserves completed releases. Concurrent Chrombase build and publication jobs in the same source directory are excluded using filesystem locks. Run against completed builds when importing a database produced by an older Chrombase version. Annotations or references held outside the three ODP file fields remain external analysis inputs.
 
 ## Cleaning stale genome directories
 

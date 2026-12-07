@@ -216,8 +216,10 @@ def decisions(path, expected):
     if Counter(map(identity, actual)) != Counter(map(identity, expected)):
         raise ValueError("The review no longer describes these changes. Regenerate the plan.")
     for row in actual:
+        if None not in row and row["apply"] == "both" and row["change"] in ("version update", "version rollback", "paired representative"):
+            continue
         if row["apply"] not in ("yes", "no") or None in row:
-            raise ValueError("Use yes or no in the apply column. Keep all other columns intact.")
+            raise ValueError("Use yes or no, or both for a version or paired-accession replacement.")
     return actual
 
 
@@ -233,10 +235,10 @@ def confirm(plan_dir, output, accept_all=False):
     choices = decisions(plan_dir / "changes.tsv", changes(old, new))
     selected = old.copy()
     for row in choices:
-        if accept_all:
+        if accept_all and row["apply"] != "both":
             row["apply"] = "yes"
-        if row["apply"] == "yes":
-            if row["old_accession"]:
+        if row["apply"] in ("yes", "both"):
+            if row["old_accession"] and row["apply"] == "yes":
                 del selected[row["old_route"], row["old_accession"]]
             if row["new_accession"]:
                 key = row["new_route"], row["new_accession"]
@@ -261,7 +263,7 @@ def confirm(plan_dir, output, accept_all=False):
             "decisions": entry(review_path, path),
         }
         json_file(path / "selection.json", {"version": 1, "selection": selection, "refresh_review": review})
-    return sum(row["apply"] == "yes" for row in choices), len(choices)
+    return sum(row["apply"] != "no" for row in choices), len(choices)
 
 
 def installed_accessions(path):
