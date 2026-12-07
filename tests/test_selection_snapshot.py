@@ -85,11 +85,12 @@ def test_cached_build_rollback_and_empty_selection(tmp_path, kind):
         prefix = output / "source_data" / f"{kind}_genomes" / acc
         prefix.mkdir(parents=True)
         part = ".yaml.part" if kind == "annotated" else "_annotated_with_markers.yaml.part"
-        (prefix / (acc + part)).write_text(f"  {acc}:\n    genus: Genus\n    species: species{i}\n")
-        for suffix in (".chr.fasta.gz", ".chrFilt.chrom.gz", ".chrFilt.pep.gz"):
+        annotation = ".chrFilt" if kind == "annotated" else "_annotated_with_markers"
+        for suffix in (".chr.fasta.gz", annotation + ".chrom.gz", annotation + ".pep.gz"):
             product = prefix / (acc + suffix)
             product.write_bytes(b"cached")
             cached[product] = product.stat().st_mtime_ns
+        (prefix / (acc + part)).write_text(f"  {acc}:\n    genus: Genus\n    species: species{i}\n")
 
     suffix = "annotated.chr" if kind == "annotated" else "unannotated.markers"
     manifest = tmp_path / f"NCBI_odp_db.{suffix}.yaml"

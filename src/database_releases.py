@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import stat
+import time
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -82,6 +83,10 @@ def object_path(store, checksum):
     return store / "objects" / checksum[:2] / checksum[2:]
 
 
+def trusted_source(prior, sig):
+    return prior and len(prior) == 4 and prior[3] and prior[0] == sig
+
+
 def recover_interrupted(store, transactions):
     # The publisher has exclusive access to the store. A hard kill can leave
     # a staged tree and imported objects that no published release references.
@@ -103,7 +108,7 @@ def capture(path, scratch, store, cache, existing_name, rollback):
     path = path.resolve(strict=True)
     sig = signature(path)
     prior = cache.get(str(path))
-    if prior and prior[0] == sig:
+    if trusted_source(prior, sig):
         obj = object_path(store, prior[1])
         if obj.is_file() and obj.stat().st_size == sig[2]:
             if obj.stat().st_mtime_ns != prior[2] and digest(obj) != prior[1]:
@@ -112,6 +117,14 @@ def capture(path, scratch, store, cache, existing_name, rollback):
 
     # Hash before copying so identical bytes under a different accession or path
     # never need temporary room for a second full FASTA on a non-reflink store.
+    # A filesystem may give two same-size rewrites the same mtime AND ctime.
+    # Only reuse a hash later if the source timestamps had already settled
+    # before this read, measured on the same filesystem. Older cache formats
+    # and sources on another filesystem are rehashed.
+    clock = scratch.parent.stat()
+    settled = (
+        sig[0] == clock.st_dev and max(sig[3:]) < clock.st_mtime_ns - 2_000_000_000
+    )
     checksum = digest(path)
     obj = object_path(store, checksum)
     if obj.exists():
@@ -149,7 +162,7 @@ def capture(path, scratch, store, cache, existing_name, rollback):
     if signature(path) != sig:
         raise ValueError(f"Source changed while publishing: {path}")
     if obj.exists():
-        cache[str(path)] = [sig, checksum, obj.stat().st_mtime_ns]
+        cache[str(path)] = [sig, checksum, obj.stat().st_mtime_ns, settled]
     return checksum, sig
 
 
@@ -288,8 +301,11 @@ def plan(config):
         sig = signature(path)
         prior = cached.get(str(path))
         total += sig[2]
-        if not prior or prior[0] != sig or not object_path(store, prior[1]).is_file():
-            unknown += sig[2]
+        if prior and prior[0] == sig:
+            checksum = prior[1] if trusted_source(prior, sig) else digest(path)
+            if object_path(store, checksum).is_file():
+                continue
+        unknown += sig[2]
     return len(paths), total, unknown
 
 
@@ -301,9 +317,15 @@ def publish(config):
     dest = store / "releases" / release
     with ExitStack() as locks:
         locks.enter_context(directory_lock(store, True))
+        check_archive_directories(store)
         transactions = store / ".release-transactions"
         transactions.mkdir(exist_ok=True)
         recover_interrupted(store, transactions)
+        finish_retirement(store)
+        if (store / "retired" / release).exists():
+            raise ValueError(
+                f"Release name {release} was retired. Choose a new release_name."
+            )
         for parent in sorted({p.parent for p in manifests.values()} - {store}):
             locks.enter_context(directory_lock(parent, False))
         existing = dest.exists()
@@ -362,8 +384,14 @@ def publish(config):
                 raise ValueError(
                     "A source changed during publication. Retry against a completed build."
                 )
+            if existing:
+                previous = json.loads((dest / "release.json").read_bytes())
+                if "published_at_ns" in previous:
+                    descriptor["published_at_ns"] = previous["published_at_ns"]
+            else:
+                descriptor["published_at_ns"] = time.time_ns()
             data = json_bytes(descriptor)
-            if existing and (dest / "release.json").read_bytes() != data:
+            if existing and previous != descriptor:
                 raise ValueError(
                     f"Release {release} already names different inputs. Choose a new release_name."
                 )
@@ -389,7 +417,12 @@ def publish(config):
 
 
 def verify(config):
-    dest = release_root(config) / "releases" / name(config.get("release_name"))
+    store = release_root(config)
+    with directory_lock(store, False):
+        return verify_files(store / "releases" / name(config.get("release_name")))
+
+
+def verify_files(dest):
     record = json.loads((dest / "release.json").read_bytes())
     if record["format"] != 1 or record["name"] != dest.name:
         raise ValueError(f"Invalid release descriptor: {dest}")
@@ -406,5 +439,155 @@ def verify(config):
 
 
 def releases(config):
-    root = release_root(config) / "releases"
-    return sorted(p.parent.name for p in root.glob("*/release.json"))
+    store = release_root(config)
+    if not store.exists():
+        return []
+    with directory_lock(store, False):
+        return sorted(
+            p.parent.name for p in (store / "releases").glob("*/release.json")
+        )
+
+
+def release_inventory(store):
+    inventory = {}
+    for path in (store / "releases").iterdir():
+        descriptor = path / "release.json"
+        if path.is_symlink() or descriptor.is_symlink() or not descriptor.is_file():
+            raise ValueError(f"Unrecognized release directory: {path}")
+        record = json.loads(descriptor.read_bytes())
+        if record.get("format") != 1 or record.get("name") != name(path.name):
+            raise ValueError(f"Invalid release descriptor: {descriptor}")
+        objects = {v for k, v in record["files"].items() if k.startswith("files/")}
+        if any(not re.fullmatch(r"[0-9a-f]{64}", checksum) for checksum in objects):
+            raise ValueError(f"Invalid object checksum in {descriptor}")
+        # Format-1 releases published before timestamps were recorded also work.
+        published = record.get("published_at_ns", descriptor.stat().st_mtime_ns)
+        inventory[path.name] = (published, objects)
+    return inventory
+
+
+def choose_retirements(config, store, inventory, single):
+    protected = config.get("protect_releases", [])
+    if not isinstance(protected, list):
+        raise TypeError("protect_releases must be a list of release names.")
+    pins = {name(label) for label in protected}
+    unknown = pins - inventory.keys()
+    if unknown:
+        raise ValueError(f"Unknown protected releases: {', '.join(sorted(unknown))}")
+    if single:
+        label = name(config.get("delete_name"))
+        if label in pins:
+            raise ValueError(f"Release {label} is protected by protect_releases.")
+        if label in inventory:
+            return [label]
+        if (store / "retired" / label).is_file():
+            return []
+        raise ValueError(f"Unknown release: {label}")
+
+    count = config.get("keep_last")
+    if type(count) is not int or count < 1:
+        raise ValueError("Set keep_last to a positive integer.")
+    ordered = sorted(
+        inventory, key=lambda label: (inventory[label][0], label), reverse=True
+    )
+    return [label for label in reversed(ordered[count:]) if label not in pins]
+
+
+def checked_object(store, checksum):
+    if not re.fullmatch(r"[0-9a-f]{64}", checksum):
+        raise ValueError(f"Invalid retirement checksum: {checksum!r}")
+    obj = object_path(store, checksum)
+    if obj.parent.is_symlink() or obj.is_symlink():
+        raise ValueError(f"Unexpected symlink in archive: {obj}")
+    return obj
+
+
+def write_atomic(path, data):
+    temp = path.parent / ".retirement-write.tmp"
+    temp.unlink(missing_ok=True)
+    temp.write_bytes(json_bytes(data))
+    temp.replace(path)
+
+
+def finish_retirement(store):
+    transactions = store / ".release-transactions"
+    journal = transactions / "retire.json"
+    if not journal.is_file():
+        return
+    saved = json.loads(journal.read_bytes())
+    retired = store / "retired"
+    retired.mkdir(exist_ok=True)
+    # All archive writers hold the same lock and finish this journal before
+    # publishing or selecting more releases. Each step can be retried.
+    for label in saved["releases"]:
+        label = name(label)
+        live = store / "releases" / label
+        draft = transactions / (
+            "retiring-" + hashlib.sha256(label.encode()).hexdigest()
+        )
+        if live.exists():
+            live.rename(draft)
+        if draft.exists():
+            shutil.rmtree(draft)
+        write_atomic(
+            retired / label, {"name": label, "retired_at_ns": saved["retired_at_ns"]}
+        )
+    removed = set(saved["objects"])
+    for checksum in removed:
+        obj = checked_object(store, checksum)
+        obj.unlink(missing_ok=True)
+    if removed and (store / ".source-cache.json").is_file():
+        cached = read_cache(store)
+        write_atomic(
+            store / ".source-cache.json",
+            {p: v for p, v in cached.items() if v[1] not in removed},
+        )
+    journal.unlink()
+
+
+def check_archive_directories(store):
+    for key in ("releases", "objects", ".release-transactions", "retired"):
+        if (store / key).is_symlink():
+            raise ValueError(f"Unexpected symlink in archive: {store / key}")
+
+
+def retention(config, *, single, apply=False):
+    """Plan or apply a named deletion or rolling window using published manifests only."""
+    store = release_root(config)
+    with directory_lock(store, exclusive=apply):
+        check_archive_directories(store)
+        transactions = store / ".release-transactions"
+        if apply:
+            recover_interrupted(store, transactions)
+            finish_retirement(store)
+        elif (transactions / "retire.json").exists():
+            raise ValueError(
+                "Interrupted release deletion. Rerun the deletion target to finish it."
+            )
+        inventory = release_inventory(store)
+        labels = choose_retirements(config, store, inventory, single)
+        chosen = set(labels)
+        kept = sorted(inventory.keys() - chosen)
+        candidates = set().union(*(inventory[label][1] for label in labels))
+        for label in kept:
+            candidates.difference_update(inventory[label][1])
+        size = sum(
+            checked_object(store, checksum).stat().st_size for checksum in candidates
+        )
+        if apply and labels:
+            transactions.mkdir(exist_ok=True)
+            write_atomic(
+                transactions / "retire.json",
+                {
+                    "releases": labels,
+                    "objects": sorted(candidates),
+                    "retired_at_ns": time.time_ns(),
+                },
+            )
+            finish_retirement(store)
+        verb = "Retired" if apply else "Would retire"
+        unit = "object" if len(candidates) == 1 else "objects"
+        return (
+            f"{verb}: {', '.join(labels) or '(none)'}. Keep: {', '.join(kept) or '(none)'}. "
+            f"Exclusive archive payload: {len(candidates):,} {unit}, {size:,} logical bytes."
+        )

@@ -222,7 +222,33 @@ Point a downstream analysis at `/path/to/chrombase-archive/releases/paper-2025-0
 
 `plan_release` reports the logical input size and the bytes whose contents need checking. The store keeps one read-only object per distinct SHA-256 and hard-links those objects to the original filenames inside each release. Working files stay independent. On filesystems supporting copy-on-write cloning, the first release can initially share physical data blocks with the working copy. On other filesystems, budget up to one additional copy of each distinct input for the first release. Subsequent releases share identical archived data even when filenames change. `verify_release` rereads the archived data to check integrity.
 
-The publisher stages the release on the archive filesystem and makes it visible after validating its inputs. If a job is killed, the next publication recovers its staging space and preserves completed releases. Concurrent Chrombase build and publication jobs in the same source directory are excluded using filesystem locks. Run against completed builds when importing a database produced by an older Chrombase version. Annotations or references held outside the three ODP file fields remain external analysis inputs.
+The publisher stages the release on the archive filesystem and makes it visible after validating its inputs. Recently modified sources and sources on another filesystem are rehashed before publication. If a job is killed, the next publication recovers its staging space and preserves completed releases. Concurrent Chrombase build and publication jobs in the same source directory are excluded using filesystem locks. Run against completed builds when importing a database produced by an older Chrombase version. Annotations or references held outside the three ODP file fields remain external analysis inputs.
+
+### Keep a rolling window or delete a named release
+
+Add the following to `releases.yaml` to keep the three most recently published releases plus an older paper release. Choose the window size you need. Omit `protect_releases` if every release may age out. Use the same configuration for pruning and named deletion so both honor the protected names.
+
+```yaml
+keep_last: 3
+protect_releases: [paper-2025-09-06]
+```
+
+```bash
+smk="$CHROMBASE/chrombase_releases.snakefile"
+snakemake -s "$smk" plan_prune_releases --cores 1 --configfile releases.yaml
+snakemake -s "$smk" prune_releases      --cores 1 --configfile releases.yaml
+```
+
+The preview lists the releases to retire and keep, and the count and logical bytes of the genome, protein and coordinate files exclusive to the retiring group. For a recurring refresh, run `snakemake -s "$smk" publish_and_prune --cores 1 --configfile releases.yaml`. It applies the rolling window only after publication succeeds. The ordinary `publish_release` target only publishes. Release age follows the recorded publication time. Releases created with an older Chrombase use the modification time of their original `release.json`. Ties favor the lexicographically larger name. Publishing identical inputs again preserves a release's age.
+
+To remove one release independently of the window, specify its exact name. A protected release must first be removed from `protect_releases` in the configuration you use.
+
+```bash
+snakemake -s "$smk" plan_delete_release --cores 1 --configfile releases.yaml --config delete_name=trial-01
+snakemake -s "$smk" delete_release      --cores 1 --configfile releases.yaml --config delete_name=trial-01
+```
+
+Deleting a release removes its manifests and file paths. Every remaining release keeps its paths and contents. The archive removes a stored payload after its last release reference disappears. Filesystem compression, shared copy-on-write blocks or other hard links can reduce the space actually freed. A small retirement record reserves the old name so an analysis using its path cannot silently pick up a different dataset. Use the retention-capable workflow for all writers once pruning is enabled. Pruning reads only the archive and leaves the working database intact. If a deletion job is interrupted, rerunning it or publishing the next release finishes the recorded deletion.
 
 ## Cleaning stale genome directories
 

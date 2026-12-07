@@ -1,5 +1,6 @@
 import csv
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -314,3 +315,171 @@ def test_real_snakemake_release_targets(tmp_path):
     (manifest.parent / files["genome"]).write_text("new contents")
     assert "different inputs" in run("publish_release", success=False, force=True)
     assert "Verified 4" in run("verify_release")
+    cfg = yaml.safe_load(config.read_bytes())
+    cfg["keep_last"] = 1
+    cfg["release_name"] = "v2"
+    config.write_text(yaml.safe_dump(cfg))
+    run("publish_release")
+    config.write_text(yaml.safe_dump(dict(cfg, release_name="v1")))
+    assert "different inputs" in run("publish_and_prune", success=False)
+    assert "Would retire: v1" in run("plan_prune_releases")
+    assert "Retired: v1" in run("prune_releases")
+    config.write_text(yaml.safe_dump(dict(cfg, release_name="v3")))
+    assert "Retired: v2" in run("publish_and_prune")
+    shutil.rmtree(manifest.parent)
+    config.write_text(
+        yaml.safe_dump(
+            {
+                "release_store": str(store),
+                "keep_last": 1,
+                "delete_name": "v3",
+                "release_name": "v3",
+            }
+        )
+    )
+    assert "Verified 4" in run("verify_release")
+    assert "Would retire: v3" in run("plan_delete_release")
+    assert "Retired: v3" in run("delete_release")
+    assert "Retired: (none)" in run("delete_release", force=True)
+
+
+def test_same_size_rewrite_in_one_filesystem_tick(tmp_path, monkeypatch):
+    manifest, files = working_build(tmp_path / "work")
+    store = tmp_path / "store"
+    cfg = {
+        "release_store": store,
+        "release_name": "first",
+        "manifests": {"set": manifest},
+    }
+    genome = manifest.parent / files["genome"]
+    original_sig = db.signature
+    stalled = original_sig(genome)
+    stalled[-2:] = [2**63 - 1] * 2
+    monkeypatch.setattr(
+        db, "signature", lambda p: stalled if p == genome else original_sig(p)
+    )
+    first = db.publish(cfg)
+    original = genome.read_bytes()
+    genome.write_bytes(b"x" * len(original))
+    assert db.plan(cfg)[2] == len(original)
+    with pytest.raises(ValueError, match="different inputs"):
+        db.publish(cfg)
+    second = db.publish(dict(cfg, release_name="second"))
+    assert next(first.glob("files/*/*/*genome*")).read_bytes() == original
+    assert next(second.glob("files/*/*/*genome*")).read_bytes() == genome.read_bytes()
+
+
+def test_rolling_retention_and_one_off_deletion(tmp_path):
+    manifest, files = working_build(tmp_path / "work")
+    store = tmp_path / "archive"
+    cfg = {
+        "manifests": {"animals": manifest},
+        "release_store": store,
+        "keep_last": 1,
+        "protect_releases": ["z-paper"],
+    }
+    genome = manifest.parent / files["genome"]
+    protein = manifest.parent / files["proteins"]
+    # An object is shared by both middle releases, and by neither survivor.
+    for i, label in enumerate(["z-paper", "m-middle", "a-middle", "b-current"]):
+        genome.write_text(f"genome-{i}")
+        protein.write_text(
+            "private-to-middle" if i in (1, 2) else "shared-by-survivors"
+        )
+        out = db.publish(dict(cfg, release_name=label))
+        assert next(out.glob("files/*/*/*genome*")).read_bytes() == genome.read_bytes()
+        if i == 0:
+            descriptor = out / "release.json"
+            doc = json.loads(descriptor.read_bytes())
+            doc.pop("published_at_ns")
+            descriptor.chmod(0o644)
+            descriptor.write_bytes(db.json_bytes(doc))
+            os.utime(descriptor, ns=(100, 100))
+            assert db.publish(dict(cfg, release_name=label)) == out
+    all_objects = set((store / "objects").glob("*/*"))
+    preview = db.retention(cfg, single=False)
+    assert (
+        "Would retire: m-middle, a-middle" in preview
+        and "3 objects, 33 logical bytes" in preview
+    )
+    assert (
+        set((store / "objects").glob("*/*")) == all_objects
+        and not (store / "retired").exists()
+    )
+    with (
+        db.directory_lock(store, False),
+        pytest.raises(ValueError, match="in progress"),
+    ):
+        db.retention(cfg, single=False, apply=True)
+    assert db.retention(cfg, single=False, apply=True) == preview.replace(
+        "Would retire", "Retired"
+    )
+    assert len(all_objects - set((store / "objects").glob("*/*"))) == 3
+    assert db.releases(cfg) == ["b-current", "z-paper"]
+    for label in db.releases(cfg):
+        assert db.verify(dict(cfg, release_name=label)) == 4
+    assert protein.read_text() == "shared-by-survivors"
+    with pytest.raises(ValueError, match="protected"):
+        db.retention(dict(cfg, delete_name="z-paper"), single=True, apply=True)
+    with pytest.raises(ValueError, match="was retired"):
+        db.publish(dict(cfg, release_name="m-middle"))
+    assert "0 objects" in db.retention(cfg, single=False, apply=True)
+    assert "1 object," in db.retention(
+        dict(cfg, delete_name="b-current"), single=True, apply=True
+    )
+    assert db.verify(dict(cfg, release_name="z-paper")) == 4
+
+
+def test_interrupted_retirement_replays_only_approved_names(tmp_path, monkeypatch):
+    manifest, files = working_build(tmp_path / "work")
+    store = tmp_path / "store"
+    cfg = {"release_store": store, "manifests": {"animals": manifest}, "keep_last": 1}
+    genome = manifest.parent / files["genome"]
+    for i in range(3):
+        genome.write_text(f"genome {i}")
+        db.publish(dict(cfg, release_name=f"v{i}"))
+    original = db.write_atomic
+
+    def interrupt(path, data):
+        if path == store / "retired" / "v1":
+            raise InterruptedError("stopped after detaching the second release")
+        original(path, data)
+
+    with monkeypatch.context() as m:
+        m.setattr(db, "write_atomic", interrupt)
+        with pytest.raises(InterruptedError):
+            db.retention(cfg, single=False, apply=True)
+    assert db.verify(dict(cfg, release_name="v2")) == 4
+    with pytest.raises(ValueError, match="Interrupted"):
+        db.retention(cfg, single=False)
+    # Publishing finishes the recorded retirement before adding a new release.
+    db.publish(dict(cfg, release_name="v3"))
+    assert db.releases(cfg) == ["v2", "v3"]
+    assert {p.name for p in (store / "retired").iterdir()} == {"v0", "v1"}
+    assert len(list((store / "objects").glob("*/*"))) == 3
+    for label in db.releases(cfg):
+        assert db.verify(dict(cfg, release_name=label)) == 4
+    assert "0 objects" in db.retention(
+        dict(cfg, delete_name="v1"), single=True, apply=True
+    )
+
+
+def test_retention_configuration_errors_preserve_releases(tmp_path):
+    manifest, _ = working_build(tmp_path / "work")
+    cfg = {
+        "release_store": tmp_path / "store",
+        "release_name": "v1",
+        "manifests": {"animals": manifest},
+    }
+    db.publish(cfg)
+    for count in (0, -1, None, True, "1"):
+        with pytest.raises(ValueError, match="positive integer"):
+            db.retention(dict(cfg, keep_last=count), single=False, apply=True)
+    for bad, reason in [
+        ({"delete_name": "../v1"}, "Invalid"),
+        ({"delete_name": "typo"}, "Unknown release"),
+        ({"delete_name": "v1", "protect_releases": ["typo"]}, "Unknown protected"),
+    ]:
+        with pytest.raises(ValueError, match=reason):
+            db.retention(dict(cfg, **bad), single=True, apply=True)
+    assert db.verify(cfg) == 4
