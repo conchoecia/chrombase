@@ -1,124 +1,131 @@
-"""Install the latest NCBI datasets and dataformat CLI tools.
+"""Install the NCBI CLI or FASTA parser from the repository's reviewed dependency lock."""
 
-This script fetches the most recent release of the `ncbi/datasets` project
-from GitHub, downloads the command line package appropriate for the user's
-platform, and extracts the ``datasets`` and ``dataformat`` binaries into the
-repository's ``bin/`` directory.
-
-The GitHub release provides a single zip file containing the binaries for
-each supported operating system/architecture pair.  We select the correct
-asset based on ``platform.system()`` and ``platform.machine()``.  After
-downloading the archive we extract the two executables and mark them
-executable.
-
-Running this script multiple times is safe – existing binaries will simply be
-overwritten.
-"""
-
-from __future__ import annotations
-
+import argparse
+import hashlib
 import json
 import os
 import platform
+import shutil
 import ssl
-import stat
 import tempfile
 import urllib.request
 import zipfile
+from pathlib import Path
+from urllib.parse import urlsplit
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
-GITHUB_API = "https://api.github.com/repos/ncbi/datasets/releases/latest"
+class HTTPSRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if urlsplit(newurl).scheme != "https":
+            raise ValueError("Dependency download redirected outside HTTPS.")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def _ssl_context() -> ssl.SSLContext:
-    """Return an SSL context, optionally disabling verification.
+def download(url, checksum, destination):
+    if os.environ.get("NCBI_CLI_SKIP_SSL"):
+        raise ValueError(
+            "Certificate verification is required. Use SSL_CERT_FILE for a trusted CA bundle."
+        )
+    if urlsplit(url).scheme != "https":
+        raise ValueError("Dependency downloads require HTTPS.")
+    context = ssl.create_default_context(cafile=os.environ.get("SSL_CERT_FILE") or None)
+    opener = urllib.request.build_opener(
+        HTTPSRedirect(), urllib.request.HTTPSHandler(context=context)
+    )
+    digest = hashlib.sha256()
+    with opener.open(url, timeout=90) as response, destination.open("xb") as output:
+        for chunk in iter(lambda: response.read(1024 * 1024), b""):
+            digest.update(chunk)
+            output.write(chunk)
+    if digest.hexdigest() != checksum:
+        raise ValueError(f"SHA-256 mismatch for {url}")
 
-    If the environment variable ``NCBI_CLI_SKIP_SSL`` is set, certificate
-    verification and hostname checking are disabled.  This is **insecure** and
-    should only be used on trusted networks.
-    """
 
-    context = ssl.create_default_context()
-    if os.getenv("NCBI_CLI_SKIP_SSL"):
-        context.check_hostname = False
-        context.verify_mode = ssl.CERT_NONE
-    return context
-
-
-def _detect_platform() -> tuple[str, str]:
-    """Return the GitHub asset prefix for the current OS and architecture."""
-
-    system = platform.system().lower()
-    machine = platform.machine().lower()
-
-    if system.startswith("linux"):
-        os_name = "linux"
-    elif system.startswith("darwin"):
-        os_name = "darwin"
-    elif system.startswith("win"):
-        os_name = "windows"
-    else:
-        raise RuntimeError(f"Unsupported operating system: {system}")
-
-    arch_map = {
+def install_ncbi(root, lock):
+    system = {"linux": "linux", "darwin": "darwin", "windows": "windows"}.get(
+        platform.system().lower()
+    )
+    arch = {
         "x86_64": "amd64",
         "amd64": "amd64",
         "aarch64": "arm64",
         "arm64": "arm64",
         "armv7l": "arm",
         "armv6l": "arm",
-    }
-    arch = arch_map.get(machine, machine)
-    return os_name, arch
+    }.get(platform.machine().lower(), platform.machine().lower())
+    target = f"{system}-{arch}"
+    if target not in lock["packages"]:
+        raise ValueError(
+            f"No pinned NCBI package for {platform.system()} {platform.machine()}."
+        )
+    url = f"https://github.com/ncbi/datasets/releases/download/{lock['release']}/{target}.cli.package.zip"
+    bindir = root / "bin"
+    bindir.mkdir(mode=0o755, exist_ok=True)
+    names = [
+        tool + (".exe" if system == "windows" else "")
+        for tool in ("datasets", "dataformat")
+    ]
+    with tempfile.TemporaryDirectory(dir=bindir) as tmp:
+        stage = Path(tmp)
+        archive = stage / "package.zip"
+        download(url, lock["packages"][target], archive)
+        with zipfile.ZipFile(archive) as package:
+            for name in names:
+                if (
+                    package.namelist().count(name) != 1
+                    or not package.getinfo(name).file_size
+                ):
+                    raise ValueError(
+                        f"Expected one nonempty {name} in the pinned NCBI package."
+                    )
+                with package.open(name) as src, (stage / name).open("xb") as dst:
+                    shutil.copyfileobj(src, dst)
+                (stage / name).chmod(0o755)
+        # Stage both verified executables before replacing either installed version.
+        replaced = []
+        for name in names:
+            path = bindir / name
+            if path.exists() or path.is_symlink():
+                shutil.copy2(path, stage / (name + ".previous"), follow_symlinks=False)
+        try:
+            for name in names:
+                os.replace(stage / name, bindir / name)
+                replaced.append(name)
+        except OSError:
+            for name in reversed(replaced):
+                backup = stage / (name + ".previous")
+                if backup.exists() or backup.is_symlink():
+                    os.replace(backup, bindir / name)
+                else:
+                    (bindir / name).unlink()
+            raise
 
 
-def _get_download_url(os_name: str, arch: str, context: ssl.SSLContext) -> str:
-    """Fetch the download URL for the zip asset matching ``os_name``/``arch``."""
-
-    asset_name = f"{os_name}-{arch}.cli.package.zip"
-    with urllib.request.urlopen(GITHUB_API, context=context) as resp:
-
-        release = json.load(resp)
-
-    for asset in release.get("assets", []):
-        if asset.get("name") == asset_name:
-            return asset["browser_download_url"]
-
-    raise RuntimeError(f"No release asset named {asset_name} found")
-
-
-def install_tools() -> None:
-    """Download and install the datasets and dataformat binaries."""
-
-    os_name, arch = _detect_platform()
-    context = _ssl_context()
-    url = _get_download_url(os_name, arch, context)
-
-
-    repo_root = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
-    bin_dir = os.path.join(repo_root, "bin")
-    os.makedirs(bin_dir, exist_ok=True)
-
-    with tempfile.TemporaryDirectory() as tmpdir:
-        zip_path = os.path.join(tmpdir, "cli.zip")
-        with urllib.request.urlopen(url, context=context) as resp, open(zip_path, "wb") as fh:
-            fh.write(resp.read())
-
-        with zipfile.ZipFile(zip_path) as zf:
-            for member in ("datasets", "dataformat"):
-                zf.extract(member, bin_dir)
-                exe_path = os.path.join(bin_dir, member)
-                # Ensure the files are executable
-                st = os.stat(exe_path)
-                os.chmod(
-                    exe_path,
-                    st.st_mode
-                    | stat.S_IXUSR
-                    | stat.S_IXGRP
-                    | stat.S_IXOTH,
-                )
+def install_tools(component="ncbi", root=ROOT):
+    lock = json.loads((root / "data/install-lock.json").read_text())
+    if component == "ncbi":
+        install_ncbi(root, lock["ncbi"])
+    else:
+        dependency = lock["fastapy"]
+        url = f"https://raw.githubusercontent.com/aziele/fastapy/{dependency['commit']}/fastapy.py"
+        dest = root / "dependencies"
+        dest.mkdir(mode=0o755, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=dest) as tmp:
+            staged = Path(tmp) / "fasta.py"
+            download(url, dependency["sha256"], staged)
+            staged.chmod(staged.stat().st_mode & 0o644)
+            os.replace(staged, dest / "fasta.py")
 
 
 if __name__ == "__main__":
-    install_tools()
-
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "component", choices=("ncbi", "fastapy"), default="ncbi", nargs="?"
+    )
+    args = parser.parse_args()
+    try:
+        install_tools(args.component)
+    except (ValueError, OSError, zipfile.BadZipFile) as exc:
+        parser.exit(1, f"Installation failed: {exc}\n")

@@ -2,3 +2,4 @@
 fasta.py
 bin/
 __pycache__/
+/dependencies/genbargo/

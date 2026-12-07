@@ -19,20 +19,17 @@ Before using this software, build a local NCBI Taxonomy database with
 
 ## Installation
 
-Clone the repository and run `make` to fetch required dependencies,
-including the [fastapy](https://github.com/aziele/fastapy) parser, and NCBI [datasets](https://github.com/ncbi/datasets).
-
-If your network environment lacks a proper certificate store, you can skip
-SSL verification (insecure) by setting `NCBI_CLI_SKIP_SSL=1` when invoking
-`make`:
+Install in a checkout controlled by the account that runs the workflow. On a shared system, restrict write access to the checkout, installed dependencies and their parent directories to that account.
 
 ```bash
-git clone https://github.com/aziele/chrombase
+git clone https://github.com/conchoecia/chrombase.git
 cd chrombase
 make
-NCBI_CLI_SKIP_SSL=1 make # if you encounter SSL issues
-
 ```
+
+The installer verifies HTTPS certificates. If your institution uses a private certificate authority, supply its trusted PEM bundle with `SSL_CERT_FILE=/path/to/ca-bundle.pem make`.
+
+Chrombase pins the NCBI CLI release and the FASTA parser commit in `data/install-lock.json`. It checks the SHA-256 of the complete download before installing either NCBI executable or replacing the parser. Genbargo is checked out at the exact commit in `data/genbargo-revision.txt`. The GFF converter ships in this repository. To update a dependency, review the upstream changes and submit its new revision and hashes in a PR. For an NCBI release, compare each platform's SHA-256 with the digest on the upstream GitHub release. For the parser, hash the file from the reviewed full commit.
 
 After installation, Chrombase provides Python utilities and Snakemake
 workflows for assembling a curated collection of chromosome-scale genome
@@ -224,6 +221,28 @@ Point a downstream analysis at `/path/to/chrombase-archive/releases/paper-2025-0
 
 The publisher stages the release on the archive filesystem and makes it visible after validating its inputs. Recently modified sources and sources on another filesystem are rehashed before publication. If a job is killed, the next publication recovers its staging space and preserves completed releases. Concurrent Chrombase build and publication jobs in the same source directory are excluded using filesystem locks. Run against completed builds when importing a database produced by an older Chrombase version. Annotations or references held outside the three ODP file fields remain external analysis inputs.
 
+### Give agents read access to a release archive
+
+Choose one dedicated, unprivileged writer account. It owns the archive, the production build inputs, and the checkout and environment used by publication jobs. Give agent accounts read and traverse access to these inputs and their own writable preview directories. The archive owner UID controls publication, pin changes and retirement. A pin's owner field identifies the person retaining a release.
+
+On a POSIX filesystem, an administrator can provision a **new, empty** archive with `install -d -m 2750 -o "$WRITER" -g "$READERS_GROUP" "$STORE"`. The set-group-ID bit preserves the reader group on new subdirectories. Use `umask 0027` for the writer. Place the archive under directories controlled by the writer or system administrators. The writer refuses a group- or other-writable archive root. Older archives may also have writable files or subdirectories. Inspect those permissions and any filesystem ACLs before enabling a writer.
+
+After pinning a release, run the following under **each actual account**, using its normal mount and credentials. Set `STORE` to the canonical archive path, `PINNED` to the release name and `WRITER_UID` to the designated writer's numeric UID. The check walks the archive metadata, tests ownership and write permissions, and opens each file in the selected release. It takes a shared archive lock. Schedule it between publication jobs. Use `verify_release` separately for full checksums.
+
+```bash
+# As the reader, with a new output path under its own working directory
+python "$CHROMBASE/scripts/check_archive_access.py" --role reader \
+    --store "$STORE" --release "$PINNED" --writer-uid "$WRITER_UID"
+python "$CHROMBASE/scripts/review_refresh.py" plan --current "$CURRENT_SNAPSHOT" \
+    --candidate "$CANDIDATE_SNAPSHOT" --out "$PWD/refresh-preview"
+
+# As the designated writer
+python "$CHROMBASE/scripts/check_archive_access.py" --role writer \
+    --store "$STORE" --release "$PINNED" --writer-uid "$WRITER_UID"
+```
+
+To exercise publication and deletion, run `python tests/test_archive_identities.py` in a disposable Linux environment with Python 3.10+ and PyYAML, as guest root. Make the checkout and Python installation readable and traversable by both test accounts. The test creates a temporary archive, switches to two unprivileged UIDs that share a group, and exercises the same release operations used by Snakemake.
+
 ### Keep a rolling window or delete a named release
 
 Set `keep_last` in `releases.yaml` to choose the number of recent releases to retain. Chrombase also keeps every release pinned for a person and project, even when a different config is used for a later refresh.
@@ -251,7 +270,7 @@ Deleting a release removes its manifests and file paths. Every remaining release
 
 ### Pin a release for a paper
 
-Any archive maintainer can pin a published release on someone's behalf. For example, to keep the September release for Alex's scallop paper, run the following commands with a config that specifies `release_store`.
+The archive writer can pin a published release on someone's behalf. For example, to keep the September release for Alex's scallop paper, run the following commands with a config that specifies `release_store`.
 
 ```bash
 smk="$CHROMBASE/chrombase_releases.snakefile"
