@@ -38,6 +38,10 @@ def read_snapshot(path):
         if digest(source) != record["sha256"]:
             raise ValueError(f"Selection file has changed: {source}")
         files[name] = str(source)
+    if "refresh_review" in data:
+        decisions = data["refresh_review"]["decisions"]
+        if digest(path.parent / decisions["path"]) != decisions["sha256"]:
+            raise ValueError("Confirmed refresh decisions changed. Confirm the plan again.")
     data["snapshot_file"] = str(path.resolve())
     data["snapshot_sha256"] = hashlib.sha256(contents).hexdigest()
     return files, data

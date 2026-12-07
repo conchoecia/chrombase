@@ -171,25 +171,113 @@ uncompressed FASTA sizes from file metadata for 824 distinct assemblies (896 dra
 applied the mean bytes per base within each group and level to its catalog base count.
 Uncompressed sizes include headers and line breaks. [NCBI assembly catalogs](https://ftp.ncbi.nlm.nih.gov/genomes/ASSEMBLY_REPORTS/) · [NCBI genomic FASTA definitions](https://www.ncbi.nlm.nih.gov/datasets/docs/v2/data-processing/policies-annotation/genomeftp/)
 
-## Cleaning stale genome directories
+## Review an assembly refresh
 
-When accession TSV files change you may want to remove genomes that are no
-longer referenced.  The repository provides a small helper script that
-compares the existing genome directories against the current TSVs and deletes
-any extras:
+A build in a populated directory checks the requested versioned accessions against its published ODP manifest before starting jobs. If membership would change, the controller stops and reports how many accessions would enter and leave. A first build or a rerun with the same membership can proceed directly.
+
+Generate the review on the login node. Supply the selection that produced your current database and the candidate from the new scrape.
 
 ```bash
-python scripts/cleanup_unused_genomes.py --config config.yaml
+python scripts/review_refresh.py plan --current "$CURRENT_SNAPSHOT" \
+    --candidate "$NEW_SNAPSHOT" --out review-january
 ```
 
-By default the script processes both annotated and unannotated genome
-directories.  Use `--annotated` or `--unannotated` to restrict the cleanup to
-one category.  Add `--dry-run` to preview the directories that would be
-removed without deleting them:
+Open `review-january/changes.tsv`. Each row names the organism, old and proposed accession and route, and reported whole-assembly spans in bases where available. Updates, rollbacks, changes of annotation route and unambiguous switches between paired NCBI records appear as single decisions. Additions and departures with no established counterpart appear separately. Distinct individuals or haplotypes can have the same species name.
+
+Every row starts with `apply=no`. Set it to `yes` for the changes you want. For a version change or a switch between distinct paired accessions, `both` keeps the old assembly active and adds its successor. Save the table and confirm the selection.
+
+```bash
+python scripts/review_refresh.py confirm review-january --selected --out approved-january
+```
+
+Use `--all` in place of `--selected` to approve the entire preview, honoring rows marked `both`. Set `selection_snapshot` in each build config to the absolute path of `approved-january/selection.json`, replacing the old selector. Run the usual build commands for the affected routes. A switch between routes takes effect across the database once both builds finish. The confirmation stores the exact decisions and file hashes. A change to either input between preview and confirmation requires a fresh plan. A plan approved against a different installed membership cannot replace the current one.
+
+For older builds, use `--current-tsvs ANNOTATED.tsv UNANNOTATED.tsv` or `--candidate-tsvs ANNOTATED.tsv UNANNOTATED.tsv` for either side. Where temporary unannotated exclusions were applied, pass their corresponding `--current-ignore` or `--candidate-ignore` file. Use the last confirmed snapshot as the current input for the next refresh after a partial approval. Assemblies kept at the same version and route retain their current metadata row. Approved replacements and additions use the candidate row.
+
+This review covers membership by assembly version and annotation route. Existing files for retired versions stay on disk for pinned analyses. Use the normal Snakemake dry run (`-n`) to inspect individual jobs, such as repairing missing products at the same accession.
+
+## Keep named database releases
+
+Publish the working database before applying a refresh when an analysis needs to retain its exact inputs. A named release captures the ODP manifest for each configured route or marker set, its versioned genome FASTAs, protein files and chromosome coordinate tables. The manifest inside the release points to those frozen files. When a build supplied a selection receipt, the release also preserves that receipt, its route TSV and any recorded selection snapshot and refresh decisions. Older ODP manifests can be published without a receipt.
+
+For example, put this in `releases.yaml` in the directory from which you run Snakemake. Use the filesystem on which the archive should live for `release_store`. Keep the store and its releases together at that path, because downstream ODP manifests contain absolute paths.
+
+```yaml
+release_store: /path/to/chrombase-archive
+release_name: paper-2025-09-06
+manifests:
+  annotated: /path/to/GenDB_annotated_chr/NCBI_odp_db.annotated.chr.yaml
+  BCnSSimakov2022: /path/to/GenDB_unannotated_chr/NCBI_odp_db.unannotated.BCnSSimakov2022.yaml
+```
+
+```bash
+smk="$CHROMBASE/chrombase_releases.snakefile"
+snakemake -s "$smk" plan_release    --cores 1 --configfile releases.yaml
+snakemake -s "$smk" publish_release --cores 1 --configfile releases.yaml
+snakemake -s "$smk" verify_release  --cores 1 --configfile releases.yaml
+snakemake -s "$smk" list_releases   --cores 1 --configfile releases.yaml
+```
+
+Point a downstream analysis at `/path/to/chrombase-archive/releases/paper-2025-09-06/manifests/annotated.yaml` or the corresponding marker-set YAML. A completed release has a `release.json` recording the files and their SHA-256 checksums. A second release uses a new `release_name`. Publishing the same name and inputs is repeatable. Changing the contents under an existing name fails, including with `--forceall`. Reading and verifying an old release requires only the archive.
+
+`plan_release` reports the logical input size and the bytes whose contents need checking. The store keeps one read-only object per distinct SHA-256 and hard-links those objects to the original filenames inside each release. Working files stay independent. On filesystems supporting copy-on-write cloning, the first release can initially share physical data blocks with the working copy. On other filesystems, budget up to one additional copy of each distinct input for the first release. Subsequent releases share identical archived data even when filenames change. `verify_release` rereads the archived data to check integrity.
+
+The publisher stages the release on the archive filesystem and makes it visible after validating its inputs. Recently modified sources and sources on another filesystem are rehashed before publication. If a job is killed, the next publication recovers its staging space and preserves completed releases. Concurrent Chrombase build and publication jobs in the same source directory are excluded using filesystem locks. Run against completed builds when importing a database produced by an older Chrombase version. Annotations or references held outside the three ODP file fields remain external analysis inputs.
+
+### Keep a rolling window or delete a named release
+
+Set `keep_last` in `releases.yaml` to choose the number of recent releases to retain. Chrombase also keeps every release pinned for a person and project, even when a different config is used for a later refresh.
+
+```yaml
+keep_last: 3
+```
+
+```bash
+smk="$CHROMBASE/chrombase_releases.snakefile"
+snakemake -s "$smk" plan_prune_releases --cores 1 --configfile releases.yaml
+snakemake -s "$smk" prune_releases      --cores 1 --configfile releases.yaml
+```
+
+The preview lists the releases to retire and keep, and the count and logical bytes of the genome, protein and coordinate files exclusive to the retiring group. For a recurring refresh, run `snakemake -s "$smk" publish_and_prune --cores 1 --configfile releases.yaml`. It applies the rolling window only after publication succeeds. The ordinary `publish_release` target only publishes. Release age follows the recorded publication time. Releases created with an older Chrombase use the modification time of their original `release.json`. Ties favor the lexicographically larger name. Publishing identical inputs again preserves a release's age.
+
+To remove one release independently of the window, specify its exact name. The workflow reports who still has a pin if you select a pinned release. Configurations can also list names under `protect_releases` for additional protection on runs that use that configuration.
+
+```bash
+snakemake -s "$smk" plan_delete_release --cores 1 --configfile releases.yaml --config delete_name=trial-01
+snakemake -s "$smk" delete_release      --cores 1 --configfile releases.yaml --config delete_name=trial-01
+```
+
+Deleting a release removes its manifests and file paths. Every remaining release keeps its paths and contents. The archive removes a stored payload after its last release reference disappears. Filesystem compression, shared copy-on-write blocks or other hard links can reduce the space actually freed. A small retirement record reserves the old name so an analysis using its path cannot silently pick up a different dataset. Use the retention-capable workflow for all writers once pruning is enabled. Pruning reads only the archive and leaves the working database intact. If a deletion job is interrupted, rerunning it or publishing the next release finishes the recorded deletion.
+
+### Pin a release for a paper
+
+Any archive maintainer can pin a published release on someone's behalf. For example, to keep the September release for Alex's scallop paper, run the following commands with a config that specifies `release_store`.
+
+```bash
+smk="$CHROMBASE/chrombase_releases.snakefile"
+snakemake -s "$smk" pin_release --cores 1 --configfile releases.yaml \
+    --config release_name=paper-2025-09-06 pin_owner=Alex pin_project=scallop-paper
+snakemake -s "$smk" list_release_pins --cores 1 --configfile releases.yaml
+```
+
+The list shows the release, person and project for every pin in the archive. Multiple people or papers may pin the same release. Each pin keeps the original manifest and data available without making another copy. Use a version of Chrombase that supports `pin_release` for every job that prunes this archive. When a paper no longer needs a release, remove its exact pin.
+
+```bash
+snakemake -s "$smk" unpin_release --cores 1 --configfile releases.yaml \
+    --config release_name=paper-2025-09-06 pin_owner=Alex pin_project=scallop-paper
+```
+
+Removing a pin leaves the release in place. Once its final pin is removed, the usual rolling window and any configured protections apply on the next prune. Pins have no expiration and are stored in `release-pins.json` in the archive, so the working build can be removed independently.
+
+## Cleaning stale genome directories
+
+The standalone cleanup helper compares genome directories under the checkout with one selection. A refresh never invokes it. To inspect what the helper would remove, use a dry run.
 
 ```bash
 python scripts/cleanup_unused_genomes.py --dry-run --config config.yaml
 ```
+
+It checks both routes by default. Use `--annotated` or `--unannotated` to inspect one. Omitting `--dry-run` deletes the listed directories. Check any pinned historical manifests and analysis inputs separately before deleting a directory.
 
 ## Recovering citations for the genomes in a database
 
@@ -240,6 +328,6 @@ The scrape checks NCBI sequence reports for both `Chromosome` and `Complete Geno
 
 Run `make genbargo` on installation. After a Chrombase update changes `data/genbargo-revision.txt`, run `make update-genbargo` to advance the dependency. The workflow tracks the policy code and evidence tables. The evaluation date defaults to the scrape date. An ISO `embargo_as_of` in the scrape config explicitly overrides it. Publication-based release requires reviewed evidence for that accession under its applicable policy. To supply a maintained Genbargo manual publication TSV, set `embargo_publications` to its path in the scrape config. Snakemake tracks the file and the snapshot records its hash. To refresh publication leads between scrapes, use `genbargo pubs -t <candidate.tsv> -e <email> -o publications_cache.tsv`. Review the linked publication and exact accession before adding a release to the manual table.
 
-Set `selection_snapshot` in the build config to the exact `for_downloading_humanfilt/selection_YYYYMMDD.json` you want to build. Use this setting in place of `directory`. Both routes verify the selected lists against the snapshot hashes. Directory-based builds still select the newest dated list in that directory and verify its snapshot when present. Each build writes a selection JSON under its output directory. For legacy lists it records the filename and hash and leaves unverifiable policy fields empty. Selecting a new snapshot changes the requested assembly set. Existing FASTAs remain available for reproducing older snapshots.
+Set `selection_snapshot` in the build config to the exact `for_downloading_humanfilt/selection_YYYYMMDD.json` you want to build. Use this setting in place of `directory`. Both routes verify the selected lists against the snapshot hashes. Directory-based builds still select the newest dated list in that directory and verify its snapshot when present. Each build writes a selection JSON under its output directory. For legacy lists it records the filename and hash and leaves unverifiable policy fields empty. Changing the active assembly set requires a confirmed refresh. Existing FASTAs remain available for reproducing older snapshots.
 
 Use `python scripts/diff_cohorts.py OLD.tsv NEW.tsv changes.tsv` to compare two intake ledgers. The one-per-taxon view selects a downloaded annotation first, then a RefSeq accession, then lexical accession.version. The full ledger preserves the other individuals and haplotypes.

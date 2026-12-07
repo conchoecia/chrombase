@@ -12,6 +12,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from selection_snapshot import entry, read_snapshot
 from cohort import differences, per_taxon
+from assembly_refresh import confirm, preview, source_spec
 import GenDB
 
 
@@ -84,11 +85,12 @@ def test_cached_build_rollback_and_empty_selection(tmp_path, kind):
         prefix = output / "source_data" / f"{kind}_genomes" / acc
         prefix.mkdir(parents=True)
         part = ".yaml.part" if kind == "annotated" else "_annotated_with_markers.yaml.part"
-        (prefix / (acc + part)).write_text(f"  {acc}:\n    genus: Genus\n    species: species{i}\n")
-        for suffix in (".chr.fasta.gz", ".chrFilt.chrom.gz", ".chrFilt.pep.gz"):
+        annotation = ".chrFilt" if kind == "annotated" else "_annotated_with_markers"
+        for suffix in (".chr.fasta.gz", annotation + ".chrom.gz", annotation + ".pep.gz"):
             product = prefix / (acc + suffix)
             product.write_bytes(b"cached")
             cached[product] = product.stat().st_mtime_ns
+        (prefix / (acc + part)).write_text(f"  {acc}:\n    genus: Genus\n    species: species{i}\n")
 
     suffix = "annotated.chr" if kind == "annotated" else "unannotated.markers"
     manifest = tmp_path / f"NCBI_odp_db.{suffix}.yaml"
@@ -111,11 +113,14 @@ def test_cached_build_rollback_and_empty_selection(tmp_path, kind):
     env = dict(os.environ, PATH=str(commands) + os.pathsep + os.environ["PATH"],
                CHROMBASE=str(checkout), TEST_SNAKEMAKE=executable, JOBS="1")
 
-    def build(selector, expected):
+    def build(selector, expected, blocked=False):
         (tmp_path / "config.yaml").write_text(yaml.safe_dump(dict(LG_db_directories=[str(lg)], **selector)))
         result = subprocess.run(["bash", checkout / "scripts/run_build_slurm.sh", kind], cwd=tmp_path,
                                 env=env, capture_output=True, text=True)
-        assert result.returncode == 0, result.stdout + result.stderr
+        if blocked:
+            assert result.returncode != 0 and "Refresh requires confirmation" in result.stdout + result.stderr
+        else:
+            assert result.returncode == 0, result.stdout + result.stderr
         assert list(yaml.safe_load(manifest.read_text())["species"]) == expected
         assert species_file.read_text().splitlines() == [f"Genus\tspecies{assemblies.index(acc)}" for acc in expected]
         assert {path: path.stat().st_mtime_ns for path in cached} == cached
@@ -124,25 +129,43 @@ def test_cached_build_rollback_and_empty_selection(tmp_path, kind):
         return record
 
     assert build({"directory": "."}, assemblies)["scrape_date"] == dates[1]
-    record = build({"selection_snapshot": f"selection_{dates[0]}.json"}, assemblies[:1])
-    assert record["scrape_date"] == dates[0]
+    older = tmp_path / f"selection_{dates[0]}.json"
+    latest = tmp_path / f"selection_{dates[1]}.json"
+    build({"selection_snapshot": str(older)}, assemblies, blocked=True)
+
+    def reviewed(name, current, candidate):
+        where = tmp_path / name
+        preview(current, candidate, where)
+        output_dir = tmp_path / (name + "-confirmed")
+        confirm(where, output_dir, accept_all=True)
+        return {"selection_snapshot": str(output_dir / "selection.json")}
+
+    base = source_spec(latest, None)
+    older_spec = source_spec(older, None)
+    approved = reviewed("rollback", base, older_spec)
+    record = build(approved, assemblies[:1])
+    assert record["refresh_review"]["candidate_inputs"]["scrape_date"] == dates[0]
+    # Reusing the same confirmation once applied is idempotent.
+    build(approved, assemblies[:1])
+
     tsv = tmp_path / "legacy.tsv"
-    if kind == "annotated":
-        tsv.write_text("Assembly Accession\tAssembly Stats Total Ungapped Length\n")
-    else:
-        shutil.copyfile(tmp_path / f"{route}_notembargoed_{dates[0]}.tsv", tsv)
+    tsv.write_text("Assembly Accession\tAssembly Stats Total Ungapped Length\n")
+    unannotated = tsv
+    if kind == "unannotated":
+        unannotated = tmp_path / f"{route}_notembargoed_{dates[0]}.tsv"
         ignore.write_text(assemblies[0] + "\n")
+    empty = source_spec(None, [tsv, unannotated], ignore)
     for path in (tsv, ignore):
         os.utime(path, (1, 1))
-    record = build({"accession_tsvs": {route: str(tsv)}}, [])
-    assert record["scrape_date"] is None
+    build({"accession_tsvs": {route: str(unannotated)}}, assemblies[:1], blocked=True)
+    empty_config = reviewed("empty", older_spec, empty)
+    record = build(empty_config, [])
     if kind == "unannotated":
-        assert record["temporary_ignore"] == dict(path=str(ignore), sha256=entry(ignore, tmp_path)["sha256"],
-                                                  excluded_accessions=assemblies[:1])
+        assert record["refresh_review"]["candidate_inputs"]["ignore_sha256"] == entry(ignore, tmp_path)["sha256"]
         ignore.write_text("# include all rows\n")
         os.utime(ignore, (1, 1))
-        restored = build({"accession_tsvs": {route: str(tsv)}}, assemblies[:1])
-        assert restored["temporary_ignore"]["excluded_accessions"] == []
+        restore = reviewed("restore", source_spec(empty_config["selection_snapshot"], None), older_spec)
+        build(restore, assemblies[:1])
     else:
         assert record["temporary_ignore"] is None
 
