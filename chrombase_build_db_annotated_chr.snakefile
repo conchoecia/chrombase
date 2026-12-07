@@ -54,6 +54,10 @@ wildcard_constraints:
     taxid="[0-9]+",
 
 # first we must load in all of the files. Only do it once
+onstart:
+    from assembly_refresh import check_refresh
+    check_refresh(config, ["NCBI_odp_db.annotated.chr.yaml"])
+
 rule all:
     input:
         config["tool"] + "/output/" + config["selection_route"] + ".selection.json",
@@ -266,7 +270,7 @@ rule collate_assembled_config_entries:
         yaml_parts = expand(config["tool"] + "/output/source_data/annotated_genomes/{assemAnn}/{assemAnn}.yaml.part",
                             assemAnn=config["assemAnn"])
     output:
-        yaml = ensure("NCBI_odp_db.annotated.chr.yaml", non_empty=True)
+        yaml = update(ensure("NCBI_odp_db.annotated.chr.yaml", non_empty=True))
     threads: 1
     resources:
         mem_mb  = 2003,

@@ -117,6 +117,10 @@ wildcard_constraints:
     taxid="[0-9]+",
 
 # first we must load in all of the files. Only do it once
+onstart:
+    from assembly_refresh import check_refresh
+    check_refresh(config, [f"NCBI_odp_db.unannotated.{lg}.yaml" for lg in LG_to_db_directory_dict])
+
 rule all:
     input:
         config["tool"] + "/output/" + config["selection_route"] + ".selection.json",
@@ -377,7 +381,7 @@ rule collate_assembled_config_entries:
         yaml_parts = expand(config["tool"] + "/output/source_data/unannotated_genomes/{assemAnn}/{assemAnn}_annotated_with_{{LG_name}}.yaml.part",
                             assemAnn=config["assemAnn"])
     output:
-        yaml = "NCBI_odp_db.unannotated.{LG_name}.yaml"
+        yaml = update("NCBI_odp_db.unannotated.{LG_name}.yaml")
     threads: 1
     resources:
         mem_mb  = 1000,
