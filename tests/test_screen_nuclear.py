@@ -1,0 +1,83 @@
+import csv
+import json
+from pathlib import Path
+import sys
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import screen_nuclear
+from nuclear import exclusion
+
+
+def test_missing_or_ambiguous_sequence_report(tmp_path, monkeypatch):
+    a, b = "GCF_000000001.1", "GCA_000000002.1"
+    intake = tmp_path / "intake.tsv"
+    intake.write_text("Assembly Accession\tAssembly Level\tAssembly Stats Total Sequence Length\n" +
+                      a + "\tComplete Genome\t\n" + b + "\tChromosome\t20\n")
+    outputs = [tmp_path / name for name in ["screen", "coverage", "groups", "map"]]
+    row = {"assembly_accession": a, "role": "assembled-molecule", "chr_name": "1",
+           "refseq_accession": "NC_1.1", "length": 12}
+    def fetch(datasets, args, dest):
+        dest.write_text(json.dumps(row) + "\n" if args[0] == "--inputfile" else "")
+    monkeypatch.setattr(screen_nuclear, "query", fetch)
+    screen_nuclear.screen(intake, outputs[0], "datasets", *outputs[1:])
+    with outputs[0].open() as file:
+        rows = list(csv.DictReader(file, delimiter="\t"))
+    assert [r["nuclear_screen"] for r in rows] == ["sequence report unavailable", "nuclear"]
+    with outputs[1].open() as file:
+        coverage = list(csv.DictReader(file, delimiter="\t"))
+    assert coverage[1]["coverage_status"] == "unknown denominator"
+    assert exclusion(dict(row,chr_name=None)) == "no assigned chromosome"
+    # An accession returned in place of a superseded version is a data error.
+    monkeypatch.setattr(screen_nuclear, "query", lambda datasets, args, dst: dst.write_text(json.dumps(row)+"\n"))
+    with pytest.raises(ValueError,match="Unexpected accession"):
+        screen_nuclear.screen(intake, outputs[0], "datasets", *outputs[1:])
+
+
+def test_cli_distinguishes_unavailable_reports_and_transport_errors(tmp_path, monkeypatch):
+    monkeypatch.setattr(screen_nuclear.time, "sleep", lambda _: None)
+    tool = tmp_path / "datasets"
+    report = tmp_path / "report"
+    tool.write_text('#!/bin/sh\necho "Error: No accessions match current filters" >&2\nexit 1\n')
+    tool.chmod(0o755)
+    screen_nuclear.query(tool, ["GCA_1.1"], report)
+    assert report.read_text() == ""
+    tool.write_text('#!/bin/sh\necho "Error: server timeout" >&2\nexit 1\n')
+    with pytest.raises(RuntimeError,match="timeout"):
+        screen_nuclear.query(tool, ["GCA_1.1"], report)
+
+
+def test_historical_retry_uses_only_the_requested_accession_version(tmp_path, monkeypatch):
+    accession = "GCF_000000001.1"
+    intake = tmp_path / "intake.tsv"
+    intake.write_text("Assembly Accession\tAssembly Level\tAssembly Stats Total Sequence Length\n" +
+                      accession + "\tComplete Genome\t20\n")
+    outputs = [tmp_path / name for name in ["status", "coverage", "groups", "map"]]
+    calls = []
+    def fetch(datasets, args, dest):
+        calls.append(args)
+        row = dict(assembly_accession=accession, role="assembled-molecule", length=20,
+                   chr_name="MT", refseq_accession="NC_1.1")
+        newer = dict(row, assembly_accession="GCF_000000001.2", chr_name="1")
+        reply = [newer] if args[0] == "--inputfile" else [newer, row]
+        dest.write_text("\n".join(map(json.dumps, reply)) + "\n")
+    monkeypatch.setattr(screen_nuclear, "query", fetch)
+    screen_nuclear.screen(intake, outputs[0], "datasets", *outputs[1:])
+    assert calls[1] == [accession, "--assembly-version", "all"]
+    assert outputs[0].read_text().splitlines()[1] == f"{accession}\torganelle"
+
+
+
+def test_transient_batch_retry_discards_partial_response(tmp_path, monkeypatch):
+    from subprocess import CompletedProcess
+    monkeypatch.setattr(screen_nuclear.time, "sleep", lambda _: None)
+    attempts = iter([(1, "partial", "HTTP 503"), (0, "complete", "")])
+    def run(command, stdout, **kwargs):
+        code, data, message = next(attempts)
+        stdout.write(data)
+        return CompletedProcess(command, code, stderr=message)
+    monkeypatch.setattr(screen_nuclear.subprocess, "run", run)
+    report = tmp_path / "report"
+    screen_nuclear.query("datasets", ["GCA_1.1"], report)
+    assert report.read_text() == "complete"

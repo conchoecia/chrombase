@@ -51,9 +51,6 @@ configfile: "config.yaml"
 config["tool"] = "odp_ncbi_genome_db"
 
 # Do some logic to see if the user has procided enough information for us to analyse the genomes
-if ("directory" not in config) and ("accession_tsvs" not in config):
-    raise IOError("You must provide either a directory of the annotated and unannotated genome lists, or a list of the paths to those tsv files. Read the config file.")
-
 if "tempdir" not in config:
     config["tempdir"] = "/tmp"
 
@@ -122,6 +119,7 @@ wildcard_constraints:
 # first we must load in all of the files. Only do it once
 rule all:
     input:
+        config["tool"] + "/output/" + config["selection_route"] + ".selection.json",
         expand("NCBI_odp_db.unannotated.{LG_name}.yaml",
                LG_name=LG_to_db_directory_dict.keys()),
         expand("NCBI_odp_sp_list.unannotated.{LG_name}.txt",
@@ -375,6 +373,7 @@ rule collate_assembled_config_entries:
     Concatenate all of the yaml files together into one big file.
     """
     input:
+        selection = rules.build_selection_record.output,
         yaml_parts = expand(config["tool"] + "/output/source_data/unannotated_genomes/{assemAnn}/{assemAnn}_annotated_with_{{LG_name}}.yaml.part",
                             assemAnn=config["assemAnn"])
     output:
@@ -383,11 +382,8 @@ rule collate_assembled_config_entries:
     resources:
         mem_mb  = 1000,
         runtime = 5
-    shell:
-        """
-        echo "species:" > {output.yaml}
-        cat {input.yaml_parts} >> {output.yaml}
-        """
+    run:
+        collate_yaml_parts(input.yaml_parts, output.yaml)
 
 rule generate_species_list_for_timetree:
     """
