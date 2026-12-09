@@ -66,6 +66,7 @@ tools, which must be installed and discoverable in your `PATH`.
 ## Running a build on SLURM
 
 `scripts/run_build_slurm.sh` is a controller job for the two build workflows.
+[Bringing Chrombase up on a new cluster](docs/cluster-notes/README.md) lists what to check first.
 Submit it from the database directory, the one with `config.yaml`:
 
 ```bash
