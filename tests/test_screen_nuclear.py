@@ -81,3 +81,40 @@ def test_transient_batch_retry_discards_partial_response(tmp_path, monkeypatch):
     report = tmp_path / "report"
     screen_nuclear.query("datasets", ["GCA_1.1"], report)
     assert report.read_text() == "complete"
+
+
+def test_cached_reports_are_reused_and_unavailable_ones_are_asked_again(tmp_path, monkeypatch):
+    a, b = "GCA_000000001.1", "GCA_000000002.1"
+    intake = tmp_path / "intake.tsv"
+    intake.write_text("Assembly Accession\tAssembly Level\tAssembly Stats Total Sequence Length\n" +
+                      a + "\tChromosome\t30\n" + b + "\tChromosome\t20\n")
+    cache = tmp_path / "cache"
+    rows = [dict(assembly_accession=a, role="assembled-molecule", chr_name="1",
+                 genbank_accession="CM1.1", length=20),
+            dict(assembly_accession=a, role="unplaced-scaffold", chr_name="Un",
+                 genbank_accession="JA1.1", length=10)]
+    calls = []
+    def fetch(datasets, args, dest):
+        calls.append(args)
+        asked = Path(args[1]).read_text().split() if args[0] == "--inputfile" else []
+        dest.write_text("".join(json.dumps(r) + "\n" for r in rows if r["assembly_accession"] in asked))
+    monkeypatch.setattr(screen_nuclear, "query", fetch)
+
+    def run(name):
+        outputs = [tmp_path / name / f for f in ["status", "coverage", "groups", "map"]]
+        outputs[0].parent.mkdir()
+        screen_nuclear.screen(intake, outputs[0], "datasets", *outputs[1:], cache=cache)
+        return [o.read_text() for o in outputs]
+
+    first = run("first")
+    assert calls == [["--inputfile", calls[0][1]], [b, "--assembly-version", "all"]]
+    assert screen_nuclear.cached_report(cache, a) == cache / "GCA" / "000" / f"{a}.jsonl.gz"
+    assert screen_nuclear.cached_report(cache, a).exists()
+    assert not screen_nuclear.cached_report(cache, b).exists()
+    assert list(cache.rglob(".*.tmp")) == []
+    calls.clear()
+    second = run("second")
+    # Only the unavailable report is requested again; the cached one is reused.
+    assert [c[0] for c in calls] == ["--inputfile", b]
+    assert second == first
+    assert first[0].splitlines()[1:] == [f"{a}\tnuclear", f"{b}\tsequence report unavailable"]

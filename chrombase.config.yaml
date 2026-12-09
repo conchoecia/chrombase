@@ -44,6 +44,12 @@ taxids:
   # - 2697495 # spiralia
   # - 6447    # mollusc
 
+# The nuclear screen keeps each assembly's NCBI sequence report here, gzipped.
+#  An accession.version does not change, so a later scrape, or a retry after a
+#  failure, fetches only the assemblies missing from this directory. Point
+#  several scrape directories at one path to share it. About 1 GB for Metazoa.
+# sequence_report_cache: "odp_ncbi_genome_scraper/sequence_report_cache"
+
 # This is the email address associated with your NCBI account.
 email: "your_email@example.com"
 

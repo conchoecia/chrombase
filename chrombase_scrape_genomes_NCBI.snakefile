@@ -284,12 +284,15 @@ rule screen_nuclear_molecules:
         groups = config["tool"] + "/output/{taxid}_{datetime}_coverage_by_role.tsv",
         chromosome_map = config["tool"] + "/output/{taxid}_{datetime}_chromosome_map.tsv"
     params:
-        datasets = os.path.join(bin_path, "datasets")
+        datasets = os.path.join(bin_path, "datasets"),
+        # An accession.version's sequence report does not change, so later
+        # scrapes and retries fetch only the assemblies missing from here.
+        cache = config.get("sequence_report_cache", config["tool"] + "/sequence_report_cache")
     retries: 3
     resources:
         runtime = int(config.get("nuclear_screen_minutes", 1440))
     shell:
-        "python {input.screen:q} {input.intake:q} {output.status:q} {output.coverage:q} {output.groups:q} {output.chromosome_map:q} --datasets {params.datasets:q}"
+        "python {input.screen:q} {input.intake:q} {output.status:q} {output.coverage:q} {output.groups:q} {output.chromosome_map:q} --datasets {params.datasets:q} --cache {params.cache:q}"
 
 rule get_representative_genomes:
     """
