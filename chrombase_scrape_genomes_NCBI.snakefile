@@ -328,7 +328,15 @@ rule get_representative_genomes:
 
         # make a new column called Lineage. Get the NCBI Taxa lineage from ete4 NCBITaxa
         ncbi = NCBITaxa()
-        taxid_dict = {taxid: ";".join([str(x) for x in ncbi.get_lineage(taxid)]) for taxid in list(df["Organism Taxonomic ID"].unique())}
+        taxid_dict = {}
+        for taxid in df["Organism Taxonomic ID"].unique():
+            # An assembly record can keep a taxid that NCBI Taxonomy has since deleted
+            # (delnodes.dmp, e.g. 2986568 for GCA_062109956.1). Leave its lineage empty.
+            try:
+                taxid_dict[taxid] = ";".join(str(x) for x in ncbi.get_lineage(taxid))
+            except ValueError:
+                print(f"WARNING: taxid {taxid} is not in the local NCBI Taxonomy; its lineage is left empty.",
+                      file=sys.stderr)
         df["Lineage"] = df["Organism Taxonomic ID"].map(taxid_dict)
 
         # save the dataframe to the output
