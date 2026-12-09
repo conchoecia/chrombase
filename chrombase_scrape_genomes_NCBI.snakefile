@@ -401,10 +401,12 @@ checkpoint split_into_annotated_and_unannotated_and_chr_nonchr:
 
 policy_root = Path(dependencies_path, "genbargo")
 policy_pin = Path(snakefile_path, "data/genbargo-revision.txt")
-policy_files = [str(policy_root / name) for name in (
-    "filter_assemblies.py", "genbargo/embargo.py", "genbargo/publications.py", "genbargo/report.py",
-    "assembly_specifications/publications_cache.tsv",
-    "assembly_specifications/Sanger_25_genomes.tsv")]
+# Genbargo reads its policy code and every bundled evidence table (journal and preprint
+#  approvals, study and initiative policies) by default. Track all of them so that a change
+#  to any decision input reruns the filter and is recorded in the provenance.
+policy_files = sorted({str(policy_root / "filter_assemblies.py")}
+                      | {str(p) for p in policy_root.glob("genbargo/*.py")}
+                      | {str(p) for p in policy_root.glob("assembly_specifications/*") if p.is_file()})
 
 rule filter_embargoed_genomes:
     """
