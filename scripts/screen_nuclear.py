@@ -108,7 +108,14 @@ def screen(intake, output, datasets, coverage, groups, chromosome_map):
                         continue
                     with path.open() as source:
                         rows = (json.loads(line) for line in source if line.strip())
-                        summary, categories, records = inventory(acc, rows, spans[acc])
+                        try:
+                            summary, categories, records = inventory(acc, rows, spans[acc])
+                        except ValueError as exc:
+                            # One malformed report excludes its assembly, not the whole taxon.
+                            writers[0].writerow({"Assembly Accession": acc, "nuclear_screen": f"invalid sequence report: {exc}"})
+                            writers[1].writerow(dict(accession=acc, denominator="NCBI Assembly Stats Total Sequence Length",
+                                                     denominator_bp=spans[acc], coverage_status="invalid sequence report"))
+                            continue
                     if not categories:
                         raise ValueError(f"Malformed empty sequence report for {acc}")
                     reasons = {row["disposition"] for row in categories}

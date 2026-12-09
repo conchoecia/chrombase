@@ -25,11 +25,19 @@ def inventory(accession, rows, reported_bp):
                 f"Missing or repeated sequence accession for {accession}: {record}"
             )
         seen.add(record)
+        reason = exclusion(row)
+        unit = row.get("assembly_unit") or ""
+        if row.get("length") in (None, ""):
+            # NCBI omits the length of some unplaced scaffolds (all 597,817 of
+            # GCA_000233375.4). Their bases cannot be counted; a retained
+            # molecule without a length cannot be checked against the FASTA.
+            if not reason:
+                raise ValueError(f"No reported length for retained sequence {record}")
+            buckets[unit, row.get("role", ""), reason + "; length not reported"] += 0
+            continue
         size = int(row["length"])
         if size <= 0:
             raise ValueError(f"Invalid sequence length for {record}")
-        reason = exclusion(row)
-        unit = row.get("assembly_unit") or ""
         buckets[unit, row.get("role", ""), reason or "retained"] += size
         if reason:
             continue
