@@ -1,4 +1,5 @@
 import csv
+import gzip
 import json
 from pathlib import Path
 import sys
@@ -83,7 +84,7 @@ def test_transient_batch_retry_discards_partial_response(tmp_path, monkeypatch):
     assert report.read_text() == "complete"
 
 
-def test_cached_reports_are_reused_and_unavailable_ones_are_asked_again(tmp_path, monkeypatch):
+def test_cached_results_are_reused_and_unavailable_ones_are_asked_again(tmp_path, monkeypatch):
     a, b = "GCA_000000001.1", "GCA_000000002.1"
     intake = tmp_path / "intake.tsv"
     intake.write_text("Assembly Accession\tAssembly Level\tAssembly Stats Total Sequence Length\n" +
@@ -95,26 +96,41 @@ def test_cached_reports_are_reused_and_unavailable_ones_are_asked_again(tmp_path
                  genbank_accession="JA1.1", length=10)]
     calls = []
     def fetch(datasets, args, dest):
-        calls.append(args)
-        asked = Path(args[1]).read_text().split() if args[0] == "--inputfile" else []
+        asked = Path(args[1]).read_text().split() if args[0] == "--inputfile" else [args[0]]
+        calls.append(asked)
+        if args[0] != "--inputfile":
+            asked = []
         dest.write_text("".join(json.dumps(r) + "\n" for r in rows if r["assembly_accession"] in asked))
     monkeypatch.setattr(screen_nuclear, "query", fetch)
 
-    def run(name):
+    def run(name, intake=intake):
         outputs = [tmp_path / name / f for f in ["status", "coverage", "groups", "map"]]
         outputs[0].parent.mkdir()
         screen_nuclear.screen(intake, outputs[0], "datasets", *outputs[1:], cache=cache)
         return [o.read_text() for o in outputs]
 
     first = run("first")
-    assert calls == [["--inputfile", calls[0][1]], [b, "--assembly-version", "all"]]
-    assert screen_nuclear.cached_report(cache, a) == cache / "GCA" / "000" / f"{a}.jsonl.gz"
-    assert screen_nuclear.cached_report(cache, a).exists()
-    assert not screen_nuclear.cached_report(cache, b).exists()
+    assert calls == [[a, b], [b]]
+    rule = screen_nuclear.rule_fingerprint()
+    kept = screen_nuclear.cached_result(cache / rule, a)
+    assert kept == cache / rule / "GCA" / "000" / f"{a}.json.gz"
+    assert kept.exists() and not screen_nuclear.cached_result(cache / rule, b).exists()
     assert list(cache.rglob(".*.tmp")) == []
+    # Only the result is kept, not NCBI's report.
+    assert "JA1.1" not in gzip.open(kept, "rt").read()
     calls.clear()
     second = run("second")
-    # Only the unavailable report is requested again; the cached one is reused.
-    assert [c[0] for c in calls] == ["--inputfile", b]
+    # Only the unavailable report is requested again; the cached result is reused.
+    assert calls == [[b], [b]]
     assert second == first
     assert first[0].splitlines()[1:] == [f"{a}\tnuclear", f"{b}\tsequence report unavailable"]
+    # The coverage of the reported assembly length follows the current intake table.
+    later = tmp_path / "later.tsv"
+    later.write_text(intake.read_text().replace(a + "\tChromosome\t30", a + "\tChromosome\t40"))
+    third = run("third", later)
+    assert "\t40\t0.5\tok\t" in third[1]
+    # A changed selection rule starts a new folder instead of reusing old results.
+    monkeypatch.setattr(screen_nuclear, "rule_fingerprint", lambda: "changedrule")
+    calls.clear()
+    run("fourth")
+    assert calls[0] == [a, b]

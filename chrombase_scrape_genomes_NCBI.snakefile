@@ -287,7 +287,7 @@ rule screen_nuclear_molecules:
         datasets = os.path.join(bin_path, "datasets"),
         # An accession.version's sequence report does not change, so later
         # scrapes and retries fetch only the assemblies missing from here.
-        cache = config.get("sequence_report_cache", config["tool"] + "/sequence_report_cache")
+        cache = config.get("nuclear_screen_cache", config["tool"] + "/nuclear_screen_cache")
     retries: 3
     resources:
         runtime = int(config.get("nuclear_screen_minutes", 1440))

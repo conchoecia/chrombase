@@ -75,7 +75,6 @@ def inventory(accession, rows, reported_bp):
     ]
     retained = sum(p["length_bp"] for p in parts)
     total = sum(buckets.values())
-    fraction = retained / reported_bp if reported_bp and reported_bp > 0 else None
     # Membership of duplicate ordinary labels within a unit is unresolved.
     names = defaultdict(list)
     for row in parts:
@@ -93,17 +92,21 @@ def inventory(accession, rows, reported_bp):
         "retained_bp": retained,
         "excluded_bp": total - retained,
         "sequence_report_bp": total,
-        "denominator": "NCBI Assembly Stats Total Sequence Length",
-        "denominator_bp": reported_bp,
-        "retained_fraction": fraction,
-        "coverage_status": (
-            "unknown denominator"
-            if fraction is None
-            else "exceeds denominator"
-            if retained > reported_bp
-            else "ok"
-        ),
         "retained_fasta_records": len(parts),
         "assembly_supported_chromosomes": None if ambiguous else len(chroms),
     }
-    return summary, groups, parts
+    return with_denominator(summary, reported_bp), groups, parts
+
+
+def with_denominator(summary, reported_bp):
+    """Add the coverage of the assembly length NCBI reports in its metadata.
+
+    Kept apart from the sequence report itself, so a cached inventory can be
+    measured against the length given in a later intake table.
+    """
+    retained = summary["retained_bp"]
+    fraction = retained / reported_bp if reported_bp and reported_bp > 0 else None
+    status = ("unknown denominator" if fraction is None
+              else "exceeds denominator" if retained > reported_bp else "ok")
+    return {**summary, "denominator": "NCBI Assembly Stats Total Sequence Length",
+            "denominator_bp": reported_bp, "retained_fraction": fraction, "coverage_status": status}

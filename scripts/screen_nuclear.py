@@ -1,13 +1,13 @@
-"""Fetch sequence metadata in bounded batches, cache it, and screen both eligible NCBI levels."""
+"""Fetch sequence metadata in bounded batches, screen both eligible NCBI levels, and cache the results."""
 import argparse
 from contextlib import ExitStack
 import csv
 import gzip
+import hashlib
 import json
 import os
 import re
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -15,7 +15,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from nuclear import LEVELS
-from chromosome_inventory import inventory
+from chromosome_inventory import inventory, with_denominator
 
 
 def query(datasets, arguments, destination):
@@ -38,31 +38,59 @@ def query(datasets, arguments, destination):
         time.sleep(5 * (2 ** attempt))
 
 
-def cached_report(cache, accession):
-    """Where the sequence report of one accession.version is kept."""
+RULES = [Path(__file__).resolve().parents[1] / "src" / name for name in ("nuclear.py", "chromosome_inventory.py")]
+
+
+def rule_fingerprint():
+    """Identify the selection rule, so a changed rule never reuses old answers."""
+    digest = hashlib.sha256()
+    for path in RULES:
+        digest.update(path.read_bytes())
+    return digest.hexdigest()[:16]
+
+
+def cached_result(cache, accession):
+    """Where the screen result of one accession.version is kept."""
     prefix, number = accession.split("_", 1)
-    return Path(cache, prefix, number[:3], f"{accession}.jsonl.gz")
+    return Path(cache, prefix, number[:3], f"{accession}.json.gz")
 
 
-def store(source, destination):
-    """Gzip one assembly's report into the cache. The rename keeps partial files out."""
+def store(result, destination):
+    """Write one result into the cache. The rename keeps partial files out."""
     destination.parent.mkdir(parents=True, exist_ok=True)
     staged = destination.with_name(f".{destination.name}.{os.getpid()}.tmp")
-    with source.open("rb") as raw, gzip.open(staged, "wb") as out:
-        shutil.copyfileobj(raw, out)
+    with gzip.open(staged, "wt") as out:
+        json.dump(result, out)
     staged.replace(destination)
 
 
-def fetch_missing(datasets, wanted, cache, tmp):
-    """Fetch the reports the cache lacks, 30 assemblies per request.
+def evaluate(acc, path, span):
+    """Screen one assembly's sequence report. A malformed report gives an error, not an exception."""
+    with path.open() as source:
+        rows = (json.loads(line) for line in source if line.strip())
+        try:
+            summary, categories, records = inventory(acc, rows, span)
+        except ValueError as exc:
+            # One malformed report excludes its assembly, not the whole taxon.
+            return {"error": str(exc)}
+    if not categories:
+        raise ValueError(f"Malformed empty sequence report for {acc}")
+    return {"summary": summary, "groups": categories, "records": records}
 
-    An accession.version names a fixed assembly, so its sequence report is
-    fetched once and reused by later screens. A report that cannot be found
-    is not cached, so the next screen asks again.
+
+def fetch_missing(datasets, spans, cache, tmp):
+    """Fetch and screen the assemblies the cache lacks, 30 per request.
+
+    An accession.version names a fixed assembly, so its result is kept and
+    reused by later screens that use the same selection rule. Only the
+    result is kept, not NCBI's report: the kept records, the bases in each
+    disposition, or the reason the report was invalid. A report that cannot
+    be found is not cached, so the next screen asks again.
     """
-    missing = [acc for acc in wanted if not cached_report(cache, acc).exists()]
-    print(f"{len(wanted) - len(missing)} of {len(wanted)} sequence reports already cached; fetching {len(missing)}",
-          file=sys.stderr)
+    wanted = sorted(spans)
+    missing = [acc for acc in wanted if not cached_result(cache, acc).exists()]
+    print(f"{len(wanted) - len(missing)} of {len(wanted)} screen results already cached in {cache}; "
+          f"fetching {len(missing)}", file=sys.stderr)
     for offset in range(0, len(missing), 30):
         batch = missing[offset:offset+30]
         ids, report = Path(tmp, "ids"), Path(tmp, "sequences.jsonl")
@@ -100,7 +128,7 @@ def fetch_missing(datasets, wanted, cache, tmp):
                         if found == acc:
                             dst.write(line)
             if path.stat().st_size:
-                store(path, cached_report(cache, acc))
+                store(evaluate(acc, path, spans[acc]), cached_result(cache, acc))
             path.unlink()
 
 
@@ -118,9 +146,10 @@ def screen(intake, output, datasets, coverage, groups, chromosome_map, cache=Non
             spans[acc] = span
     wanted = sorted(spans)
     with tempfile.TemporaryDirectory(dir=Path(output).parent) as tmp:
-        # Without a cache directory, the reports live only for this screen.
-        cache = Path(cache) if cache else Path(tmp, "reports")
-        fetch_missing(datasets, wanted, cache, tmp)
+        # Results are filed under the rule that produced them. Without a cache
+        # directory, they live only for this screen.
+        cache = Path(cache if cache else Path(tmp, "results"), rule_fingerprint())
+        fetch_missing(datasets, spans, cache, tmp)
         paths = [Path(output), Path(coverage), Path(groups), Path(chromosome_map)]
         staged = [Path(tmp, str(n)) for n in range(len(paths))]
         with ExitStack() as stack:
@@ -138,29 +167,24 @@ def screen(intake, output, datasets, coverage, groups, chromosome_map, cache=Non
             for writer in writers:
                 writer.writeheader()
             for acc in wanted:
-                path = cached_report(cache, acc)
-                if not path.exists():
-                    writers[0].writerow({"Assembly Accession": acc, "nuclear_screen": "sequence report unavailable"})
+                path = cached_result(cache, acc)
+                result = None
+                if path.exists():
+                    with gzip.open(path, "rt") as cached:
+                        result = json.load(cached)
+                if result is None or "error" in result:
+                    status = ("sequence report unavailable" if result is None
+                              else f"invalid sequence report: {result['error']}")
+                    writers[0].writerow({"Assembly Accession": acc, "nuclear_screen": status})
                     writers[1].writerow(dict(accession=acc, denominator="NCBI Assembly Stats Total Sequence Length",
-                                             denominator_bp=spans[acc], coverage_status="sequence report unavailable"))
+                                             denominator_bp=spans[acc], coverage_status=status.split(":")[0]))
                     continue
-                with gzip.open(path, "rt") as source:
-                    rows = (json.loads(line) for line in source if line.strip())
-                    try:
-                        summary, categories, records = inventory(acc, rows, spans[acc])
-                    except ValueError as exc:
-                        # One malformed report excludes its assembly, not the whole taxon.
-                        writers[0].writerow({"Assembly Accession": acc, "nuclear_screen": f"invalid sequence report: {exc}"})
-                        writers[1].writerow(dict(accession=acc, denominator="NCBI Assembly Stats Total Sequence Length",
-                                                 denominator_bp=spans[acc], coverage_status="invalid sequence report"))
-                        continue
-                if not categories:
-                    raise ValueError(f"Malformed empty sequence report for {acc}")
-                reasons = {row["disposition"] for row in categories}
-                status = "nuclear" if records else ", ".join(sorted(reasons))
-                writers[0].writerow({"Assembly Accession": acc, "nuclear_screen": status})
-                writers[1].writerow(summary)
-                writers[2].writerows(categories)
+                records = result["records"]
+                reasons = {row["disposition"] for row in result["groups"]}
+                writers[0].writerow({"Assembly Accession": acc,
+                                     "nuclear_screen": "nuclear" if records else ", ".join(sorted(reasons))})
+                writers[1].writerow(with_denominator(result["summary"], spans[acc]))
+                writers[2].writerows(result["groups"])
                 writers[3].writerows(records)
         for stage, dest in zip(staged, paths):
             stage.replace(dest)
@@ -173,6 +197,6 @@ if __name__ == "__main__":
     for name in ("coverage", "groups", "chromosome_map"):
         parser.add_argument(name)
     parser.add_argument("--datasets", default="datasets")
-    parser.add_argument("--cache", help="directory of gzipped sequence reports, reused across screens")
+    parser.add_argument("--cache", help="directory of screen results, reused across screens with the same selection rule")
     args = parser.parse_args()
     screen(**vars(args))
