@@ -137,7 +137,7 @@ def fetch_missing(datasets, spans, cache, tmp):
             if result and "error" in result:
                 # A large multi-assembly response can repeat an assembly's
                 # records (GCA_021288785.3 and GCA_028645565.1 came back with
-                # their first chromosome twice). Believe an invalid report only
+                # a repeated chromosome record). Believe an invalid report only
                 # when the assembly's own request gives it too.
                 fetch_alone(datasets, acc, report, path)
                 result = evaluate(acc, path, spans[acc]) if path.stat().st_size else None
