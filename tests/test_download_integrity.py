@@ -85,6 +85,13 @@ class DownloadIntegrity(unittest.TestCase):
                 self.assertEqual(gzip.decompress(self.fasta.read_bytes()), FILTERED)
                 self.assertEqual(len(self.snapshot()), 3)
 
+    def test_cds_and_rna_fastas_beside_the_genome_are_ignored(self):
+        extras = {PREFIX + "fixture_cds_from_genomic.fna": b">cds\nATG\n",
+                  PREFIX + "fixture_rna_from_genomic.fna": b">rna\nAUG\n"}
+        self.members({MEMBER: RAW, **extras})
+        self.download()
+        self.assertEqual(gzip.decompress(self.fasta.read_bytes()), FILTERED)
+
     def test_failed_downloads_preserve_all_three_files(self):
         self.download()
         original = self.snapshot()
