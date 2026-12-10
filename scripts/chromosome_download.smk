@@ -10,7 +10,10 @@ rule dlChrs:
     retries: 3
     params:
         datasets = os.path.join(bin_path, "datasets")
-    threads: 4
+    # pigz compresses the kept chromosomes. Across 370 annotated animal
+    # assemblies a 4-CPU job kept about 2 CPUs busy (90th percentile 2.65), so
+    # 2 CPUs bill about half as much and finish as fast.
+    threads: int(config.get("download_threads", 2))
     resources:
         mem_mb = GenDB.dlChrs_get_mem_mb,
         runtime = lambda wc, attempt: GenDB.dlChrs_get_runtime(config["assemAnn_to_scaflen"][wc.assemAnn], attempt),

@@ -350,4 +350,6 @@ Run `make genbargo` on installation. After a Chrombase update changes `data/genb
 
 Set `selection_snapshot` in the build config to the exact `for_downloading_humanfilt/selection_YYYYMMDD.json` you want to build. Use this setting in place of `directory`. Both routes verify the selected lists against the snapshot hashes. Directory-based builds still select the newest dated list in that directory and verify its snapshot when present. Each build writes a selection JSON under its output directory. For legacy lists it records the filename and hash and leaves unverifiable policy fields empty. Changing the active assembly set requires a confirmed refresh. Existing FASTAs remain available for reproducing older snapshots.
 
+Each chromosome download job uses 2 CPUs, mostly for compression; set `download_threads` in the build config to change this. Before contacting NCBI, each job waits a random time of up to 120 seconds. Set the environment variable `CHROMBASE_MAX_SLEEP` to a smaller number of seconds when `download_slots` already limits how many downloads run at once.
+
 Use `python scripts/diff_cohorts.py OLD.tsv NEW.tsv changes.tsv` to compare two intake ledgers. The one-per-taxon view selects a downloaded annotation first, then a RefSeq accession, then lexical accession.version. The full ledger preserves the other individuals and haplotypes.
