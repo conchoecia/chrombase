@@ -23,7 +23,10 @@ def query(datasets, arguments, destination):
     # empty filtered result as well as for transport errors; keep them distinct.
     command = [datasets, "summary", "genome", "accession", *arguments,
                "--report", "sequence", "--as-json-lines"]
-    transient = r"timeout|timed out|deadline exceeded|connection (?:reset|refused)|temporar|too many requests|\b(?:429|5\d\d)\b"
+    # The CLI reports a gateway that stopped answering as "[gateway] ... giving
+    # up after 11 attempt(s)" with no status code; one ended a Metazoa screen.
+    transient = (r"timeout|timed out|deadline exceeded|connection (?:reset|refused)|temporar|too many requests"
+                 r"|\[gateway\]|\b(?:429|5\d\d)\b")
     for attempt in range(3):
         # Opening again discards a partial response from the preceding attempt.
         with destination.open("w") as out:

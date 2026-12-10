@@ -73,7 +73,8 @@ def test_historical_retry_uses_only_the_requested_accession_version(tmp_path, mo
 def test_transient_batch_retry_discards_partial_response(tmp_path, monkeypatch):
     from subprocess import CompletedProcess
     monkeypatch.setattr(screen_nuclear.time, "sleep", lambda _: None)
-    attempts = iter([(1, "partial", "HTTP 503"), (0, "complete", "")])
+    gateway = 'Error: [gateway] Post "https://api.example/sequence_reports": giving up after 11 attempt(s)'
+    attempts = iter([(1, "partial", "HTTP 503"), (1, "partial", gateway), (0, "complete", "")])
     def run(command, stdout, **kwargs):
         code, data, message = next(attempts)
         stdout.write(data)
