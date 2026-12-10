@@ -454,7 +454,7 @@ rule filter_embargoed_genomes:
     threads: 1
     params:
         actual_revision = lambda wc: revision(policy_root),
-        evaluation_date = lambda wc: str(config.get("embargo_as_of") or datetime.strptime(wc.datetime[:8], "%Y%m%d").date())
+        evaluation_date = lambda wc: str(config.get("embargo_as_of") or datetime.strptime(wc.datetime[:8], "%Y%m%d").date()),
         # Genbargo holds an assembly for review when no public-use policy matches it.
         # Chrombase treats such an assembly as public unless this is set to False.
         clear_unknown = bool(config.get("clear_no_matching_policy", True))
