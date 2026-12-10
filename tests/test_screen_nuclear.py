@@ -134,3 +134,32 @@ def test_cached_results_are_reused_and_unavailable_ones_are_asked_again(tmp_path
     calls.clear()
     run("fourth")
     assert calls[0] == [a, b]
+
+
+def test_invalid_batch_report_is_asked_for_alone_before_it_is_believed(tmp_path, monkeypatch):
+    a, b = "GCA_000000001.1", "GCA_000000002.1"
+    intake = tmp_path / "intake.tsv"
+    intake.write_text("Assembly Accession\tAssembly Level\tAssembly Stats Total Sequence Length\n" +
+                      a + "\tChromosome\t20\n" + b + "\tChromosome\t20\n")
+    rows = {acc: dict(assembly_accession=acc, role="assembled-molecule", chr_name="1",
+                      genbank_accession=f"CM{n}.1", length=20) for n, acc in enumerate([a, b])}
+    calls = []
+    def fetch(datasets, args, dest):
+        calls.append(args[0])
+        if args[0] == "--inputfile":
+            # The batch repeats both assemblies' first record.
+            dest.write_text("".join(json.dumps(rows[x]) + "\n" for x in [a, a, b, b]))
+        else:
+            # Alone, a's report is correct and b's still repeats.
+            dest.write_text((json.dumps(rows[args[0]]) + "\n") * (1 if args[0] == a else 2))
+    monkeypatch.setattr(screen_nuclear, "query", fetch)
+    cache = tmp_path / "cache"
+    outputs = [tmp_path / name for name in ["screen", "coverage", "groups", "map"]]
+    screen_nuclear.screen(intake, outputs[0], "datasets", *outputs[1:], cache=cache)
+    assert calls == ["--inputfile", a, b]
+    status = outputs[0].read_text().splitlines()[1:]
+    assert status == [f"{a}\tnuclear",
+                      f"{b}\tinvalid sequence report: Missing or repeated sequence accession for {b}: CM1.1"]
+    # An error the assembly's own request reproduces is kept like any other result.
+    rule = cache / screen_nuclear.rule_fingerprint()
+    assert screen_nuclear.cached_result(rule, b).exists()

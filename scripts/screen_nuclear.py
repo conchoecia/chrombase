@@ -78,14 +78,31 @@ def evaluate(acc, path, span):
     return {"summary": summary, "groups": categories, "records": records}
 
 
+def fetch_alone(datasets, acc, report, path):
+    """Ask for one assembly's report and keep only its exact version."""
+    # --assembly-version all can return every version even when given an
+    # accession.version, and it also finds withdrawn versions.
+    query(datasets, [acc, "--assembly-version", "all"], report)
+    with report.open() as src, path.open("w") as dst:
+        for line in src:
+            if not line.strip():
+                continue
+            found = json.loads(line)["assembly_accession"]
+            if found.rsplit(".", 1)[0] != acc.rsplit(".", 1)[0]:
+                raise ValueError(f"Unexpected accession {found} for {acc}")
+            if found == acc:
+                dst.write(line)
+
+
 def fetch_missing(datasets, spans, cache, tmp):
     """Fetch and screen the assemblies the cache lacks, 30 per request.
 
     An accession.version names a fixed assembly, so its result is kept and
     reused by later screens that use the same selection rule. Only the
     result is kept, not NCBI's report: the kept records, the bases in each
-    disposition, or the reason the report was invalid. A report that cannot
-    be found is not cached, so the next screen asks again.
+    disposition, or the reason the report was invalid when the assembly's
+    own request gives the same error. A report that cannot be found is not
+    cached, so the next screen asks again.
     """
     wanted = sorted(spans)
     missing = [acc for acc in wanted if not cached_result(cache, acc).exists()]
@@ -115,20 +132,17 @@ def fetch_missing(datasets, spans, cache, tmp):
             # Some withdrawn versions are absent even from a successful
             # response. Retry them alone before recording this explicitly.
             if path.stat().st_size == 0:
-                # --assembly-version all can return every version even
-                # when given an accession.version. Select the exact one.
-                query(datasets, [acc, "--assembly-version", "all"], report)
-                with report.open() as src, path.open("w") as dst:
-                    for line in src:
-                        if not line.strip():
-                            continue
-                        found = json.loads(line)["assembly_accession"]
-                        if found.rsplit(".", 1)[0] != acc.rsplit(".", 1)[0]:
-                            raise ValueError(f"Unexpected accession {found} for {acc}")
-                        if found == acc:
-                            dst.write(line)
-            if path.stat().st_size:
-                store(evaluate(acc, path, spans[acc]), cached_result(cache, acc))
+                fetch_alone(datasets, acc, report, path)
+            result = evaluate(acc, path, spans[acc]) if path.stat().st_size else None
+            if result and "error" in result:
+                # A large multi-assembly response can repeat an assembly's
+                # records (GCA_021288785.3 and GCA_028645565.1 came back with
+                # their first chromosome twice). Believe an invalid report only
+                # when the assembly's own request gives it too.
+                fetch_alone(datasets, acc, report, path)
+                result = evaluate(acc, path, spans[acc]) if path.stat().st_size else None
+            if result:
+                store(result, cached_result(cache, acc))
             path.unlink()
 
 
