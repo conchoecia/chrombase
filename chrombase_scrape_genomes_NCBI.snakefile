@@ -439,6 +439,7 @@ rule filter_embargoed_genomes:
         unannot = config["tool"] + "/output/unannotated_genomes_chr_{datetime}.tsv",
         pin = str(policy_pin),
         policies = policy_files,
+        clearing = os.path.join(src_path, "unknown_policy.py"),
         publications = config.get("embargo_publications") or str(policy_root / "assembly_specifications/publications_manual.tsv")
     output:
         provenance = config["tool"] + "/output/embargo_filtered/policy_{datetime}.json",
@@ -454,6 +455,9 @@ rule filter_embargoed_genomes:
     params:
         actual_revision = lambda wc: revision(policy_root),
         evaluation_date = lambda wc: str(config.get("embargo_as_of") or datetime.strptime(wc.datetime[:8], "%Y%m%d").date())
+        # Genbargo holds an assembly for review when no public-use policy matches it.
+        # Chrombase treats such an assembly as public unless this is set to False.
+        clear_unknown = bool(config.get("clear_no_matching_policy", True))
     resources:
         time    = 5, # 5 minutes
         runtime = 5,
@@ -468,18 +472,31 @@ rule filter_embargoed_genomes:
         if Path(input.pin).read_text().strip() != params.actual_revision:
             raise ValueError("Genbargo revision differs from the pin. Run make update-genbargo.")
         outdir = Path(output.provenance).parent
+        cleared_unknown = {}
         with tempfile.TemporaryDirectory(dir=outdir) as tmp:
             for route, source in (("annotated", input.annotat), ("unannotated", input.unannot)):
                 prefix = route + "_chr"
                 subprocess.run([sys.executable, str(policy_root / "filter_assemblies.py"), "-t", source,
                                 "-c", "--no-dashboard", "--as-of", day.isoformat(),
                                 "--publications-manual", input.publications, "-p", prefix, "-d", tmp], check=True)
-                for item in ("all", "embargoed", "notembargoed", "report"):
-                    ext = "txt" if item == "report" else "tsv"
-                    src = Path(tmp, f"{prefix}_{item}_{day:%Y%m%d}.{ext}")
-                    shutil.move(src, outdir / f"{prefix}_{item}_{wildcards.datetime}.{ext}")
+                found = {item: Path(tmp, f"{prefix}_{item}_{day:%Y%m%d}.{'txt' if item == 'report' else 'tsv'}")
+                         for item in ("all", "embargoed", "notembargoed", "report")}
+                if params.clear_unknown:
+                    from unknown_policy import clear_unknown
+                    tables = [pd.read_csv(found[item], sep="\t", low_memory=False)
+                              for item in ("all", "embargoed", "notembargoed")]
+                    *tables, moved = clear_unknown(*tables)
+                    for item, table in zip(("all", "embargoed", "notembargoed"), tables):
+                        table.to_csv(found[item], sep="\t", index=False)
+                    cleared_unknown[route] = len(moved)
+                    with found["report"].open("a") as report:
+                        report.write(f"\nChrombase cleared {len(moved)} assemblies held only because no "
+                                     "public-use policy matches them (EmbargoBasis no_matching_policy).\n")
+                for item, src in found.items():
+                    shutil.move(src, outdir / f"{prefix}_{item}_{wildcards.datetime}{src.suffix}")
             provenance = dict(scrape_date=wildcards.datetime, embargo_as_of=day.isoformat(),
                               genbargo_revision=params.actual_revision, conservative=True,
+                              clear_no_matching_policy=params.clear_unknown, cleared_no_matching_policy=cleared_unknown,
                               policies={str(Path(p).relative_to(policy_root)): digest(p) for p in input.policies},
                               reviewed_publications=entry(input.publications, outdir),
                               candidates={key: entry(p, outdir) for key, p in
