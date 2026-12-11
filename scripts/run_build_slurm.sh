@@ -25,6 +25,8 @@
 #   --forcerun build_selection_record  Refresh the small route receipt and dependent
 #                           cohort manifests even when selecting an older snapshot.
 #   --keep-going            A genome that fails does not stop the build of the other genomes.
+#   --latency-wait 60       Allow a network filesystem up to a minute to show a compute node's
+#                           output to the controller. The 5 s default failed finished jobs on NFS.
 # The SLURM executor deletes the logs of successful jobs, so log/ only keeps failed jobs.
 #
 # If the controller itself is cancelled, run `snakemake --unlock` with the same snakefile
@@ -75,6 +77,7 @@ snakemake --snakefile "$SNAKEFILE" \
     --resources download_slots="${DOWNLOAD_SLOTS:-25}" \
     --default-resources mem_mb=8000 runtime=60 \
     --keep-going \
+    --latency-wait "${LATENCY_WAIT:-60}" \
     --rerun-incomplete \
     --rerun-triggers mtime \
     --forcerun build_selection_record \
