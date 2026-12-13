@@ -67,6 +67,15 @@ def _species(data):
     return list(seen.items())
 
 
+def _title_species(title, files):
+    """A binomial in a dataset title that a genome file name also points at, for datasets that list no sample."""
+    for match in re.finditer(r"\b([A-Z][a-z]{2,}) ([a-z]{3,})\b", title):
+        name = match.group(0)
+        if any(_ties(name, f["name"]) for f in files):
+            return name
+    return ""
+
+
 def _ties(name, file_name):
     """Whether a file name points at a species: its epithet or genus as a word, or a code such as Hmac or HM."""
     words = name.split()
@@ -101,6 +110,9 @@ def records(data):
     if not (genomes or archives) or not _GENOMIC_WORDS.search(text):
         return []
     species = _species(data)
+    from_title = not species and _title_species(plain(ds.get("title", "")), genomes + archives)
+    if from_title:
+        species = [(from_title, "")]
     details = ds.get("additional_details") or {}
     pubs = details.get("peer_reviewed_pubs") or []
     accessions = _accessions(details)
@@ -122,7 +134,7 @@ def records(data):
         protein = _closest(my_proteins, genome, prefer=r"final|longest|evm|braker", avoid=r"cds")
         claim = CHROMOSOME_CLAIM.search(text + " " + genome["description"] + " " + genome["name"].replace("_", " "))
         named = not claim and bool({"chr", "chrs", "chromosome", "chromosomes", "lg"} & set(_words(genome["name"])))
-        notes = [f"genome file {genome['name']}"]
+        notes = [f"genome file {genome['name']}"] + (["species from the title: the dataset lists no sample"] if from_title else [])
         if len(mine) > 1:
             notes.append("several genome FASTAs: " + ", ".join(f["name"] for f in mine[:6]))
         if len(species) > 1:

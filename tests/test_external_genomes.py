@@ -613,3 +613,11 @@ def test_unpack_takes_genome_annotation_and_proteins_from_archives(tmp_path):
             t.add(member, arcname=name)
     got = prepare.unpack(unnamed, tmp_path / "unnamed")
     assert {k: v.name for k, v in got.items()} == {"genome": "SpA.fa", "gff": "SpA.gff3", "protein": "SpA.pep"}
+
+
+def test_gigadb_takes_the_species_from_the_title_when_no_sample_is_listed():
+    files = [{"name": "Sinocyclocheilus_anshuiensis_chr.fa"}]
+    title = "Genome assembly of the tetraploid fish Sinocyclocheilus anshuiensis"
+    assert gigadb._title_species(title, files) == "Sinocyclocheilus anshuiensis"
+    assert gigadb._title_species("Supporting data for BVSim: A Benchmarking Variation Simulator",
+                                 [{"name": "hg19_chr21.fasta"}]) == ""
