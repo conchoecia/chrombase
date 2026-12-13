@@ -544,3 +544,31 @@ def test_genomeark_page_rows_and_tolid_match(taxdump):
     dedup.check([row], listing, taxdump)
     assert row["dedup_class"] == "duplicate_declared" and row["matched_ncbi"] == "GCA_000000010.1"
     assert [dedup.tolid(x) for x in ("fAbrBra2.1", "bAcaCab1.hap1.1", "ASM123v1", "Aten_1.0")] == ["fAbrBra2", "bAcaCab1", "", ""]
+
+
+def test_unpack_takes_genome_annotation_and_proteins_from_archives(tmp_path):
+    import tarfile
+    import zipfile
+    from external_genomes import prepare
+    genome = fasta_text([("chr1", "ACGT" * 6_000_000)]).encode()          # 24 Mb: big enough to be a genome
+    gff = b"##gff-version 3\n"
+    proteins = fasta_text([("g1.t1", "MKV")]).encode()
+    zipped = tmp_path / "files.zip"
+    with zipfile.ZipFile(zipped, "w") as z:
+        z.writestr("data/Sp_genome.fa", genome)
+        z.writestr("data/Sp_genes.gff3", gff)
+        z.writestr("data/Sp_proteins.fa", proteins)
+        z.writestr("__MACOSX/data/._Sp_genome.fa", b"x")
+    got = prepare.unpack(zipped, tmp_path / "unzipped")
+    assert {k: v.name for k, v in got.items()} == {"genome": "Sp_genome.fa", "gff": "Sp_genes.gff3",
+                                                    "protein": "Sp_proteins.fa"}
+    assert got["genome"].read_bytes() == genome and zipped.exists()         # the archive stays in the store
+    tarred = tmp_path / "Kin_Hic.fa.tar.gz"
+    with tarfile.open(tarred, "w:gz") as t:
+        member = tmp_path / "Kin_Hic.fa"
+        member.write_bytes(genome)
+        t.add(member, arcname="Kin_Hic.fa")
+    assert prepare.unpack(tarred, tmp_path / "untarred")["genome"].read_bytes() == genome
+    plain_fasta = tmp_path / "genome.fa"
+    plain_fasta.write_bytes(genome)
+    assert prepare.unpack(plain_fasta, tmp_path / "none") == {}

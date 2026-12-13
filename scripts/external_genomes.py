@@ -182,10 +182,52 @@ def cmd_fetch(args):
 
 def cmd_convert(args):
     from external_genomes import convert
+    if args.catalog:
+        return _convert_many(args)
+    if not (args.accession and args.genome):
+        sys.exit("give --accession and --genome, or --catalog with --candidates or --id")
     report = convert.convert(args.accession, args.genome, args.out_dir, gff=args.gff, protein=args.protein,
                              source=args.source, chromosome_count=args.chromosome_count,
                              organism=args.organism, threads=args.threads)
     print(json.dumps(report, indent=2))
+
+
+def _convert_many(args):
+    """Convert every downloaded candidate (or each --id); one failure does not stop the rest."""
+    from concurrent.futures import ThreadPoolExecutor
+    from external_genomes import prepare
+    rows = cat.read(args.catalog)
+    wanted = [r for r in rows if (args.id and r["catalog_id"] in set(args.id))
+              or (args.candidates and r.get("selection", "").startswith("candidate"))]
+    out = Path(args.out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    from external_genomes import convert
+    done = [r for r in wanted if (out / convert.file_accession(r["catalog_id"]) /
+                                  f"{convert.file_accession(r['catalog_id'])}.conversion.json").exists()]
+    waiting = [r for r in wanted if r not in done and "genome" not in prepare.local_files(r, args.store)]
+    wanted = [r for r in wanted if r not in done and r not in waiting]
+    print(f"{len(done)} already converted, {len(waiting)} not downloaded yet, {len(wanted)} to convert", flush=True)
+
+    def one(row):
+        try:
+            report = prepare.convert_row(row, args.store, out, threads=args.threads)
+            return {"catalog_id": row["catalog_id"], "outcome": "ok", "chromosomes": report.get("chromosomes", ""),
+                    "proteins": report.get("proteins_on_chromosomes", ""), "method": report.get("chromosome_call", ""),
+                    "warnings": "; ".join(report.get("warnings", [])), "files_used": json.dumps(report["files_used"])}
+        except Exception as error:
+            return {"catalog_id": row["catalog_id"], "outcome": f"failed: {error}"}
+
+    columns = ["catalog_id", "outcome", "chromosomes", "proteins", "method", "warnings", "files_used"]
+    log = out / "conversions.tsv"
+    new = not log.exists()
+    with open(log, "a", newline="") as handle, ThreadPoolExecutor(max_workers=args.workers) as pool:
+        writer = csv.DictWriter(handle, fieldnames=columns, delimiter="\t", lineterminator="\n", restval="")
+        if new:
+            writer.writeheader()
+        for n, result in enumerate(pool.map(one, wanted), 1):
+            writer.writerow(result)
+            handle.flush()
+            print(f"{n}/{len(wanted)}\t{result['catalog_id']}\t{result['outcome']}", flush=True)
 
 
 def main(argv=None):
@@ -249,8 +291,13 @@ def main(argv=None):
     p.add_argument("--client-label", default="", help="a name for this machine in the speed log")
     p.set_defaults(func=cmd_fetch)
     p = sub.add_parser("convert")
-    p.add_argument("--accession", required=True, help="the catalog_id, e.g. FIGSHARE:35275384.1")
-    p.add_argument("--genome", required=True)
+    p.add_argument("--accession", help="the catalog_id, e.g. FIGSHARE:35275384.1")
+    p.add_argument("--genome")
+    p.add_argument("--catalog", help="convert catalog rows from the download store instead (with --candidates or --id)")
+    p.add_argument("--candidates", action="store_true")
+    p.add_argument("--id", action="append")
+    p.add_argument("--store", help="the download store that fetch wrote")
+    p.add_argument("--workers", type=int, default=1)
     p.add_argument("--gff", help="GFF3 or GTF annotation")
     p.add_argument("--protein", help="protein FASTA; proteins are translated from the CDS when it is missing")
     p.add_argument("--source", default="", help="gwh, dnazoo or figshare: chooses how chromosomes are recognised")
