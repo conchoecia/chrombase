@@ -12,7 +12,17 @@ The scrape reads NCBI's listing, which holds everything deposited in INSDC (NCBI
 | DNA Zoo | the public bucket listing and each folder's `README.json`; the Juicebox `.assembly` layout for chromosome lengths | Listed through the Wasabi endpoint; the AWS endpoint refuses object reads. `derived_from` is the INSDC draft each Hi-C assembly was built on. |
 | figshare | the search API (`QUERIES` in `src/external_genomes/figshare.py`), keeping hits whose titles mention a genome, assembly or chromosome, then each item's metadata and file list | No assembly metadata: level, chromosome count and species are read from the title, description and tags, and marked as such. figshare returns at most 10,000 hits per query; the log says when a query reached that limit. figshare blocks a client for some minutes after a few hundred requests (403 for every request). Items are read one at a time (`--interval 2` is gentle). After 25 refusals in a row the run waits ten minutes and goes back to the first refused item. A rerun continues from the cache. |
 
-Not covered yet: CNGB's CNSA, Zenodo, Dryad, GigaDB and GenomeArk. In DNA Zoo, the six assemblies under `Preliminary/` (DNA Zoo marks them unfinished), and the older annotations under `annotations/`; two species have an annotation only there (*Mesocricetus auratus*, *Chinchilla*). Ensembl, UCSC GenArk, ENA and DDBJ are not read because they hold INSDC assemblies.
+Not covered yet. In December 2026 each of these was listed through its public interface and compared with NCBI by species and, where possible, by accession or total length. Counts are chromosome-scale animal assemblies with no copy in NCBI:
+
+| Repository | Not in NCBI | Access | Verdict |
+|---|---|---|---|
+| GigaDB | 27 (7 species absent from NCBI) | open JSON API, CC0 | import once; no reader |
+| VGP GenomeArk | 19 final curated (6 species without a chromosome-level NCBI assembly) | public S3 bucket | small reader; producers reserve genome-wide analyses until publication |
+| BIPAA (agroecosystem arthropods) | 13, mostly aphids (3 species absent) | open folders; some species need an account; no licence stated | add by hand after asking |
+| Bioplatforms Australia | 2, both due in INSDC | downloads need a login | no reader |
+| CNGB CNSA | not measurable: no bulk metadata | anonymous FTP, file names only | ask CNGB for an export |
+
+Zenodo, Dryad and ScienceDB hold assemblies too and were not measured. Taxon portals that refused automated reading (InsectBase, LepBase, reefgenomics, Echinobase, ANISEED and others) need a manual look. GigaDB and BIPAA also hold 28 chromosome-level assemblies that NCBI files only at scaffold or contig level. In DNA Zoo, the six assemblies under `Preliminary/` (DNA Zoo marks them unfinished) and the older annotations under `annotations/` are skipped; two species have an annotation only there (*Mesocricetus auratus*, *Chinchilla*). Ensembl, UCSC GenArk, ENA and DDBJ are not read because they hold INSDC assemblies.
 
 ## Steps
 
@@ -54,6 +64,8 @@ Timed downloads of one real file from each source, December 2026, from three aca
 At GWH's rate, a 1 GB genome takes 15 to 30 minutes.
 
 `papers` adds each paper's DOI and title. GWH links most papers by PubMed ID, which Europe PMC resolves to a DOI and title; any other DOI gets its title from Crossref. `export` then writes one source's checked catalog as a readable database. Each row starts with its identifiers and stable links: the GWH accession, landing page and download folder, the paper's DOI and PubMed links, and its title. Then come the files, and the duplicate check's class, `selection` and evidence.
+
+`figshare-inventory` lists every item the figshare searches return, not only those with a genome file: its DOI and landing page, the linked paper's DOI and title, file counts by kind, and a rule-based call on whether it deposits a genome assembly (`yes`, `possible`, `no`, `unknown`) with the reason. File names are read word by word, so `Peponocephala` is not a protein file and `contigs` is not a fragment. In December 2026 each item was also read once by a language model, offline and outside this code, which named the organism and the genome file; its verdicts are stored beside the rule columns in the saved inventory. Nothing here calls a model.
 
 `taxdump/` is NCBI's `taxdump.tar.gz` unpacked (`names.dmp`, `nodes.dmp`, `merged.dmp`). The NCBI listing and chromosome map are the scrape's own files. Every request is cached under `--cache`, so a rerun or an interrupted run repeats nothing.
 

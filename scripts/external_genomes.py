@@ -125,8 +125,9 @@ def cmd_papers(args):
     rows = cat.read(args.catalog)
     papers.fill(rows, Client(args.cache, min_interval=0.3), progress=_progress)
     cat.write(rows, args.out)
-    print(f"{sum(1 for r in rows if r['paper_title'])} of {sum(1 for r in rows if r['pmid'] or r['doi'])} "
-          f"papers have a title")
+    linked = [r for r in rows if r["pmid"] or r["doi"]]
+    print(f"{len(rows)} rows: {len(linked)} name a paper by PubMed ID or DOI, {sum(1 for r in linked if r['paper_title'])} "
+          f"of those with a title; {sum(1 for r in rows if r['paper_title'] and r not in linked)} more give only a title")
 
 
 def cmd_export(args):
