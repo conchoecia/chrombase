@@ -114,4 +114,21 @@ def catalog(client, limit=None, progress=None):
             rows.extend(records(front_matter(text)))
         if progress and n % 100 == 0:
             progress(f"GenomeArk {n}/{len(listing)}, {len(rows)} rows")
-    return rows
+    return one_per_assembly(rows)
+
+
+def one_per_assembly(rows):
+    """One row per catalog_id. A renamed species keeps two pages for one individual (Ammodramus and Ammospiza);
+    the row whose page name matches the S3 species folder is kept, and the other name goes in its notes."""
+    by_id = {}
+    for row in rows:
+        by_id.setdefault(row["catalog_id"], []).append(row)
+    kept = []
+    for same in by_id.values():
+        home = lambda r: ("/species/" + r["organism_name"].replace(" ", "_") + "/") in r["genome_url"]
+        best = max(same, key=home)                   # max keeps the first of equals
+        others = sorted({r["organism_name"] for r in same if r is not best and r["organism_name"] != best["organism_name"]})
+        if others:
+            best["notes"] = "; ".join(filter(None, [best["notes"], "also on the GenomeArk page for " + ", ".join(others)]))
+        kept.append(best)
+    return kept

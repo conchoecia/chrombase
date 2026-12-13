@@ -621,3 +621,14 @@ def test_gigadb_takes_the_species_from_the_title_when_no_sample_is_listed():
     assert gigadb._title_species(title, files) == "Sinocyclocheilus anshuiensis"
     assert gigadb._title_species("Supporting data for BVSim: A Benchmarking Variation Simulator",
                                  [{"name": "hg19_chr21.fasta"}]) == ""
+
+
+def test_genomeark_keeps_one_row_when_a_renamed_species_has_two_pages():
+    base = dict(catalog_id="GENOMEARK:bAmmMai1.pri.cur.20231209", notes="")
+    old = catalog.empty_row(organism_name="Ammodramus maritimus",
+                            genome_url="https://x/species/Ammospiza_maritima/bAmmMai1/a.fasta.gz", **base)
+    new = catalog.empty_row(organism_name="Ammospiza maritima",
+                            genome_url="https://x/species/Ammospiza_maritima/bAmmMai1/a.fasta.gz", **base)
+    kept = genomeark.one_per_assembly([old, new])
+    assert len(kept) == 1 and kept[0]["organism_name"] == "Ammospiza maritima"
+    assert "Ammodramus maritimus" in kept[0]["notes"]
