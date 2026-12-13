@@ -1,0 +1,286 @@
+"""External genome catalog, duplicate check and conversion, on synthetic data only (no network)."""
+import csv
+import gzip
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+from external_genomes import catalog, convert, dedup, dnazoo, figshare, gwh  # noqa: E402
+from external_genomes.taxonomy import Taxonomy, annotate  # noqa: E402
+
+# ---------------------------------------------------------------- helpers
+
+
+def fasta_text(records, width=60):
+    out = []
+    for header, seq in records:
+        out.append(f">{header}\n")
+        out += [seq[i:i + width] + "\n" for i in range(0, len(seq), width)]
+    return "".join(out)
+
+
+def write_gz(path, text):
+    with gzip.open(path, "wt") as handle:
+        handle.write(text)
+    return path
+
+
+def tsv(path):
+    with open(path, newline="") as handle:
+        return list(csv.DictReader(handle, delimiter="\t"))
+
+
+def run_ncbigff2chrom(prefix, out_prefix):
+    subprocess.run([sys.executable, str(ROOT / "scripts" / "NCBIgff2chrom.py"),
+                    "-f", f"{prefix}.chr.fasta.gz", "-p", f"{prefix}.pep", "-g", f"{prefix}.gff",
+                    "--union", "-o", str(out_prefix)], check=True, capture_output=True)
+    chrom = [line.split("\t") for line in Path(f"{out_prefix}.chrom").read_text().splitlines()]
+    return chrom, Path(f"{out_prefix}.pep").read_text()
+
+
+def seq(n, seed):
+    import random
+    rng = random.Random(seed)
+    return "".join(rng.choice("ACGT") for _ in range(n))
+
+
+# A gene on Chr1 with two exons; CDS = ATG AAA | TTT GGG TAA  -> M K F G
+GENE = "ATGAAA" + "CCCCCC" + "TTTGGGTAA"
+
+
+def chromosome_with_gene(n, seed, at):
+    s = seq(n, seed)
+    return s[:at] + GENE + s[at + len(GENE):]
+
+
+def reverse_complement(s):
+    return s.translate(str.maketrans("ACGT", "TGCA"))[::-1]
+
+
+# ---------------------------------------------------------------- catalog helpers
+
+
+def test_levels_counts_and_insdc_mentions():
+    assert catalog.normalise_level("Complete genome") == "Complete Genome"
+    assert catalog.normalise_level("Draft genome in chromosome level") == "Chromosome"
+    assert catalog.normalise_level("Scaffold") == "Scaffold"
+    assert catalog.claimed_chromosome_count("98.25% of the bases are anchored to 14 chromosomes") == 14
+    assert catalog.claimed_chromosome_count("24 chromosomes and 2 sex chromosomes") is None   # ambiguous
+    assert catalog.claimed_chromosome_count("assigned into 19 pseudo-chromosomes") == 19
+    assert catalog.insdc_mentions("Deposited as GCA_012345678.1 (PRJNA123456, SAMN0001); WGS JAKXYZ000000000") == \
+        ["GCA_012345678.1", "PRJNA123456", "SAMN0001", "JAKXYZ000000000"]
+    assert catalog.haploid_from_karyotype("2n=38") == 19
+    with pytest.raises(KeyError):
+        catalog.empty_row(no_such_column=1)
+
+
+def test_gwh_index_and_page_parsing():
+    index = ('<pre><a href="../">../</a>\r\n'
+             '<a href="Danio_rerio_T2T_GWHAAAA00000000.1/">Danio_rerio_T2T_GWHAAAA00000000.1/</a>   '
+             '08-Nov-2025 13:19        -\r\n'
+             '<a href="GWHAAAA00000000.1.genome.fasta.gz">GWHAAAA00000000.1.genome.fasta.gz</a>   '
+             '24-Nov-2025 23:57   205120824\r\n</pre>')
+    assert gwh.list_index(index) == [("Danio_rerio_T2T_GWHAAAA00000000.1/", None),
+                                     ("GWHAAAA00000000.1.genome.fasta.gz", 205120824)]
+    page = ("<html><div>Scientific Name</div><div>Danio rerio</div><div>Bioproject</div><div>PRJCA000001</div>"
+            "<div>Submitter</div><div>Someone (person@example.org)</div>"
+            "<div>Assembly Level</div><div>Complete genome</div><div>Released Date</div><div>2026-04-07</div>"
+            "<div>Genome size (bp)</div><div>1,373,454,788</div><div>Chromosomes sequence No.</div><div>25</div>"
+            '<a href="https://doi.org/10.1000/example">paper</a></html>')
+    fields = gwh.parse_page(page)
+    assert fields["organism_name"] == "Danio rerio" and fields["claimed_level"] == "Complete genome"
+    assert fields["total_length"] == "1,373,454,788" and fields["chromosome_count"] == "25"
+    assert fields["dois"] == ["10.1000/example"]
+    assert "person@example.org" not in json.dumps(fields)          # contacts are never read
+    assert gwh._assembly_name("Danio_rerio_T2T_GWHAAAA00000000.1/", "Danio rerio", "GWHAAAA00000000.1") == "T2T"
+
+
+def test_dnazoo_layout_lengths():
+    layout = ">ctg1 1 100\n>ctg2 2 50\n>ctg3 3 7\n1 -2\n3\n"
+    assert dnazoo.layout_lengths(layout) == [650, 7]
+
+
+def test_figshare_item_to_row():
+    item = {"id": 123, "version": 2, "title": "<b>Chromosome-level genome of the cricket <i>Gryllus testus</i></b>",
+            "description": "<p>The assembly was anchored to 14 chromosomes. Also at NCBI as GCA_000000001.1.</p>",
+            "tags": ["Gryllus testus", "Chromosome-level genome assembly"], "published_date": "2026-12-10T00:00:00Z",
+            "doi": "10.6084/m9.figshare.123.v2", "license": {"name": "CC BY 4.0"},
+            "files": [{"name": "Gt_protein.fa", "size": 9_000_000, "download_url": "u/p", "computed_md5": "p"},
+                      {"name": "Gt_repeats.fa", "size": 30_000_000, "download_url": "u/r"},
+                      {"name": "Gt_hap2.fa.gz", "size": 400_000_000, "download_url": "u/h2"},
+                      {"name": "Gt_hap1.fa.gz", "size": 390_000_000, "download_url": "u/h1", "computed_md5": "g"},
+                      {"name": "Gt.gtf", "size": 40_000_000, "download_url": "u/a"},
+                      {"name": "Gt_repeat_anno.gff", "size": 280_000_000, "download_url": "u/ra"}]}
+    row = figshare.record(item)
+    assert row["catalog_id"] == "FIGSHARE:123.2" and row["organism_name"] == "Gryllus testus"
+    assert row["level"] == "Chromosome" and row["chromosome_count"] == 14
+    assert row["genome_url"] == "u/h1" and row["genome_md5"] == "g"       # hap1 over the larger hap2
+    assert row["gff_url"] == "u/a" and row["protein_url"] == "u/p"
+    assert row["insdc_mentions"] == ["GCA_000000001.1"] and row["license"] == "CC BY 4.0"
+    assert figshare.record({**item, "files": item["files"][:2]}) is None   # no genome FASTA
+
+
+# ---------------------------------------------------------------- taxonomy and duplicate check
+
+
+@pytest.fixture
+def taxdump(tmp_path):
+    nodes = [(1, 1, "no rank"), (33208, 1, "kingdom"), (33090, 1, "kingdom"), (7000, 33208, "genus"),
+             (7001, 7000, "species"), (7002, 7000, "species"), (7003, 7001, "subspecies"), (8000, 33090, "genus"),
+             (8001, 8000, "species")]
+    names = [(1, "root"), (33208, "Metazoa"), (33090, "Viridiplantae"), (7000, "Gryllus"),
+             (7001, "Gryllus testus"), (7002, "Gryllus novus"), (7003, "Gryllus testus minor"), (8000, "Plantago"),
+             (8001, "Plantago testus")]
+    (tmp_path / "nodes.dmp").write_text("".join(f"{t}\t|\t{p}\t|\t{r}\t|\t\n" for t, p, r in nodes))
+    (tmp_path / "names.dmp").write_text("".join(f"{t}\t|\t{n}\t|\t\t|\tscientific name\t|\n" for t, n in names)
+                                        + "7001\t|\tGryllus olderus\t|\t\t|\tsynonym\t|\n")
+    return Taxonomy(tmp_path)
+
+
+def test_taxonomy(taxdump):
+    assert taxdump.resolve("Gryllus testus") == (7001, "scientific name")
+    assert taxdump.resolve("Gryllus olderus") == (7001, "synonym")
+    assert taxdump.resolve("Gryllus testus", "1000001703") == (7001, "scientific name")   # GWH-only taxid ignored
+    assert taxdump.resolve("Gryllus unknownus") == (7000, "genus only")
+    assert taxdump.species_of(7003) == 7001 and not taxdump.is_metazoan(8001)
+    rows = annotate([catalog.empty_row(organism_name="Plantago testus")], taxdump)
+    assert rows[0]["lineage_metazoa"] == "False"
+
+
+def test_dedup_tiers(taxdump):
+    listing = [
+        {"Assembly Accession": "GCA_000000001.1", "Organism Taxonomic ID": "7001", "Assembly Level": "Chromosome",
+         "Assembly Stats Total Sequence Length": "1000000000", "WGS project accession": "JAAAAA000000000",
+         "Assembly BioSample Accession": "SAMN1"},
+        {"Assembly Accession": "GCA_000000002.1", "Organism Taxonomic ID": "7003", "Assembly Level": "Scaffold",
+         "Assembly Stats Total Sequence Length": "500000000"},
+    ]
+    chromosome_map = {"GCA_000000001.1": [400_000_000, 300_000_000, 200_000_000]}
+
+    def row(cid, **kw):
+        kw.setdefault("level", "Chromosome")
+        kw.setdefault("lineage_metazoa", "True")
+        return catalog.empty_row(catalog_id=cid, source=kw.pop("source", "figshare"), **kw)
+    rows = [
+        row("A", ncbi_taxid=7001, insdc_mentions="GCA_000000001.1"),                  # declared
+        row("B", ncbi_taxid=7001, total_length=1_000_200_000),                         # within 0.05%
+        row("C", ncbi_taxid=7003, total_length=900_000_000, chromosome_count=3),      # lengths (subspecies)
+        row("D", ncbi_taxid=7001, total_length=700_000_000),                           # other assembly
+        row("E", ncbi_taxid=7002, total_length=700_000_000),                           # new species
+        row("F", ncbi_taxid=8001, lineage_metazoa="False"),
+        row("G", ncbi_taxid=7001, total_length=1_200_000_000, level="Scaffold"),
+        row("H", ncbi_taxid=7003, total_length=480_000_000, source="GWH", derived_from="GCA_000000002.1"),
+        row("I", ncbi_taxid=7001, total_length=700_100_000, source="GWH"),
+        row("J", ncbi_taxid=7001, total_length=16_000, source="GWH", level="Complete Genome"),
+    ]
+    lengths = {"C": [401_000_000, 299_000_000, 199_500_000, 1_000]}
+    dedup.check(rows, listing, taxdump, chromosome_map, lengths)
+    got = {r["catalog_id"]: r["dedup_class"] for r in rows}
+    assert got == {"A": "duplicate_declared", "B": "probable_duplicate_length", "C": "duplicate_lengths",
+                   "D": "same_species_chromosome", "E": "new_species", "F": "not_metazoan",
+                   "G": "not_chromosome_level", "H": "same_species_chromosome", "I": "same_species_chromosome",
+                   "J": "too_small"}
+    assert "built on GCA_000000002.1" in rows[7]["match_evidence"]
+    assert rows[3]["other_source_matches"] == "I" and rows[8]["other_source_matches"] == "D"
+
+
+# ---------------------------------------------------------------- conversion
+
+
+def test_convert_named_chromosomes_with_gff3_and_proteins(tmp_path):
+    chr1 = chromosome_with_gene(3000, 1, 100)
+    chr2 = seq(2500, 2)
+    chr2 = chr2[:500] + reverse_complement(GENE) + chr2[500 + len(GENE):]   # same gene on the minus strand
+    genome = write_gz(tmp_path / "g.fa.gz", fasta_text(
+        [("Gt_Chr1 len=3000", chr1), ("Gt_Chr2", chr2), ("chrM", seq(400, 3)), ("scaffold_77", seq(300, 4))]))
+    gff = tmp_path / "a.gff3"
+    gff.write_text(
+        "##gff-version 3\n"
+        "Gt_Chr1\tmaker\tgene\t101\t121\t.\t+\t.\tID=g1\n"
+        "Gt_Chr1\tmaker\tmRNA\t101\t121\t.\t+\t.\tID=g1-RA;Parent=g1\n"
+        "Gt_Chr1\tmaker\tCDS\t101\t106\t.\t+\t0\tID=g1-RA:cds;Parent=g1-RA\n"
+        "Gt_Chr1\tmaker\tCDS\t113\t121\t.\t+\t0\tID=g1-RA:cds;Parent=g1-RA\n"
+        "Gt_Chr2\tmaker\tgene\t501\t521\t.\t-\t.\tID=g2\n"
+        "Gt_Chr2\tmaker\tmRNA\t501\t521\t.\t-\t.\tID=g2-RA;Parent=g2\n"
+        "Gt_Chr2\tmaker\tCDS\t501\t509\t.\t-\t0\tParent=g2-RA\n"
+        "Gt_Chr2\tmaker\tCDS\t516\t521\t.\t-\t0\tParent=g2-RA\n"
+        "scaffold_77\tmaker\tCDS\t1\t9\t.\t+\t0\tParent=g3-RA\n")
+    proteins = tmp_path / "p.fa"
+    proteins.write_text(">g1-PA\nMKFG*\n>g2-PA\nMKFG\n>g3-PA\nMMM\n")
+    report = convert.convert("FIGSHARE:123.2", genome, tmp_path / "out", gff=gff, protein=proteins,
+                             source="figshare", chromosome_count=2)
+    assert report["chromosomes"] == 2 and report["chromosome_call"] == "sequence names" and not report["warnings"]
+    assert report["proteins_on_chromosomes"] == 2 and report["proteins_from"].startswith("protein FASTA")
+    prefix = tmp_path / "out" / "FIGSHARE_123.2"
+    table = tsv(f"{prefix}.scaffold_df.all.tsv")
+    assert [(r["genbank_accession"], r["chr_name"], r["role"]) for r in table] == [
+        ("Gt_Chr1", "1", "assembled-molecule"), ("Gt_Chr2", "2", "assembled-molecule"),
+        ("chrM", "MT", "assembled-molecule"), ("scaffold_77", "Un", "unplaced-scaffold")]
+    assert [r["genbank_accession"] for r in tsv(f"{prefix}.scaffold_df.chr.tsv")] == ["Gt_Chr1", "Gt_Chr2"]
+    with gzip.open(f"{prefix}.chr.fasta.gz", "rt") as handle:
+        text = handle.read()
+    assert text.startswith(">Gt_Chr1 len=3000\n") and max(len(l) for l in text.splitlines()) == 80
+    assert "".join(text.split(">Gt_Chr2")[0].splitlines()[1:]) == chr1
+    chrom, pep = run_ncbigff2chrom(prefix, tmp_path / "built")
+    assert sorted((c[1], c[2], c[3], c[4]) for c in chrom) == [("Gt_Chr1", "+", "101", "121"),
+                                                               ("Gt_Chr2", "-", "501", "521")]
+    assert pep.count(">") == 2 and "*" not in pep and "MKFG" in pep
+
+
+def test_convert_gtf_without_proteins_translates_the_cds(tmp_path):
+    chr1 = chromosome_with_gene(3000, 5, 100)
+    chr2 = seq(2600, 6)
+    chr2 = chr2[:500] + reverse_complement(GENE) + chr2[500 + len(GENE):]
+    genome = tmp_path / "g.fa"
+    genome.write_text(fasta_text([("HiC_scaffold_1", chr1), ("HiC_scaffold_2", chr2), ("HiC_scaffold_3", seq(90, 7))]))
+    gtf = tmp_path / "a.gtf"
+    gtf.write_text(
+        'HiC_scaffold_1\tx\tCDS\t101\t106\t.\t+\t0\tgene_id "G1"; transcript_id "T1";\n'
+        'HiC_scaffold_1\tx\tCDS\t113\t121\t.\t+\t0\tgene_id "G1"; transcript_id "T1";\n'
+        'HiC_scaffold_2\tx\tCDS\t501\t509\t.\t-\t0\tgene_id "G2"; transcript_id "T2";\n'
+        'HiC_scaffold_2\tx\tCDS\t516\t521\t.\t-\t0\tgene_id "G2"; transcript_id "T2";\n')
+    report = convert.convert("DNAZOO:Gryllus_testus", genome, tmp_path / "out", gff=gtf, source="dnazoo",
+                             chromosome_count=2)
+    assert report["chromosome_call"] == "the stated number of longest sequences"
+    assert report["proteins_from"].startswith("translated") and report["internal_stops"] == 0
+    prefix = tmp_path / "out" / "DNAZOO_Gryllus_testus"
+    chrom, pep = run_ncbigff2chrom(prefix, tmp_path / "built")
+    assert len(chrom) == 2
+    assert [l for l in pep.splitlines() if not l.startswith(">")] == ["MKFG", "MKFG"]
+
+
+def test_convert_gwh_headers_and_size_break(tmp_path):
+    genome = write_gz(tmp_path / "gwh.fa.gz", fasta_text([
+        ("GWHAAAA00000001.1\tChromosome 1\tComplete=T\tCircular=F\tOriSeqID=Chr1\tLen=2000", seq(2000, 8)),
+        ("GWHAAAA00000002.1\tChromosome X\tComplete=T\tCircular=F\tOriSeqID=ChrX\tLen=1500", seq(1500, 9)),
+        ("GWHAAAA00000003.1\tUnplaced Scaffold\tOriSeqID=ctg9\tLen=100", seq(100, 10)),
+        ("GWHAAAA00000004.1\tMitochondrion\tCircular=T\tOriSeqID=MT\tLen=160", seq(160, 11))]))
+    report = convert.convert("GWH:GWHAAAA00000000.1", genome, tmp_path / "gwh", source="gwh")
+    rows = tsv(tmp_path / "gwh" / "GWH_GWHAAAA00000000.1.scaffold_df.chr.tsv")
+    assert report["chromosome_call"] == "GWH header" and [r["chr_name"] for r in rows] == ["1", "X"]
+    with gzip.open(tmp_path / "gwh" / "GWH_GWHAAAA00000000.1.chr.fasta.gz", "rt") as handle:
+        assert handle.readline().startswith(">GWHAAAA00000001.1 Chromosome 1\tComplete=T")   # as NCBI headers are kept
+
+    plain_genome = tmp_path / "plain.fa"
+    plain_genome.write_text(fasta_text([("s1", seq(5000, 12)), ("s2", seq(4000, 13)), ("s3", seq(500, 14)),
+                                        ("s4", seq(400, 15))]))
+    report = convert.convert("FIGSHARE:9.1", plain_genome, tmp_path / "plain")
+    assert report["chromosome_call"] == "a break in sequence sizes" and report["chromosomes"] == 2
+    assert any("sizes alone" in w for w in report["warnings"])
+
+
+def test_convert_refuses_what_it_cannot_call(tmp_path):
+    genome = tmp_path / "even.fa"
+    genome.write_text(fasta_text([(f"s{i}", seq(1000, i)) for i in range(5)]))
+    with pytest.raises(convert.ConversionError):
+        convert.convert("FIGSHARE:1.1", genome, tmp_path / "out")
+    dup = tmp_path / "dup.fa"
+    dup.write_text(fasta_text([("chr1", "ACGT"), ("chr1", "ACGT")]))
+    with pytest.raises(convert.ConversionError):
+        convert.convert("FIGSHARE:2.1", dup, tmp_path / "out")
+    assert convert.file_accession("DNAZOO:Addax_nasomaculatus__ASM1959352v1") == "DNAZOO_Addax_nasomaculatus__ASM1959352v1"

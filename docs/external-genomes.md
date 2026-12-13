@@ -1,0 +1,76 @@
+# Genomes deposited outside INSDC
+
+The scrape reads NCBI's listing, which holds everything deposited in INSDC (NCBI, ENA and DDBJ). Some chromosome-scale animal genomes are published only elsewhere. `scripts/external_genomes.py` lists them, checks each against the NCBI listing so the database gets no second copy of an assembly, and converts their files into the files the build writes for an NCBI assembly.
+
+**Nothing here is cleared for a database build.** These genomes have not been through Genbargo, and each repository has its own terms (the `license` column). The commands below produce a catalog for review and converted files for testing.
+
+## Sources
+
+| Source | What is read | Notes |
+|---|---|---|
+| Genome Warehouse (GWH), CNCB-NGDC | the animal folder index on the download server; the public assembly API for unversioned accessions; the assembly page for versioned ones and for every chromosome-level assembly | Requests are spaced and cached; the server is slow (about 4 s a page), so a full run takes hours. Trinity transcriptome folders are skipped. Submitter contact details are never read. |
+| DNA Zoo | the public bucket listing and each folder's `README.json`; the Juicebox `.assembly` layout for chromosome lengths | Listed through the Wasabi endpoint; the AWS endpoint refuses object reads. `derived_from` is the INSDC draft each Hi-C assembly was built on. |
+| figshare | the search API (`QUERIES` in `src/external_genomes/figshare.py`) and each item's metadata and file list | No assembly metadata: level, chromosome count and species are read from the title, description and tags, and marked as such. figshare returns at most 10,000 hits per query; the log says when a query reached that limit. |
+
+Not covered yet: CNGB's CNSA, Zenodo, Dryad, GigaDB and GenomeArk. Ensembl, UCSC GenArk, ENA and DDBJ are not read because they hold INSDC assemblies.
+
+## Steps
+
+```
+S=scripts/external_genomes.py
+python3 $S catalog --source gwh      --cache cache/ --out gwh.tsv
+python3 $S catalog --source dnazoo   --cache cache/ --out dnazoo.tsv
+python3 $S catalog --source figshare --cache cache/ --out figshare.tsv
+python3 $S taxonomy --taxdump taxdump/ --out catalog.tsv gwh.tsv dnazoo.tsv figshare.tsv
+python3 $S lengths  --cache cache/ --catalog catalog.tsv --out dnazoo_lengths.tsv
+python3 $S dedup    --catalog catalog.tsv --taxdump taxdump/ \
+    --ncbi-listing input/33208_<date>.tsv --chromosome-map output/33208_<date>_chromosome_map.tsv \
+    --lengths dnazoo_lengths.tsv --out checked.tsv
+python3 $S fetch    --catalog checked.tsv --id FIGSHARE:35275384.1 --cache cache/ --out-dir dl/
+python3 $S convert  --accession FIGSHARE:35275384.1 --genome dl/<genome> --gff dl/<gff> --protein dl/<protein> \
+    --source figshare --chromosome-count 14 --out-dir converted/
+```
+
+`taxdump/` is NCBI's `taxdump.tar.gz` unpacked (`names.dmp`, `nodes.dmp`, `merged.dmp`). The NCBI listing and chromosome map are the scrape's own files. Every request is cached under `--cache`, so a rerun or an interrupted run repeats nothing.
+
+## The duplicate check
+
+`dedup` compares each catalog row with the NCBI listing at species level: subspecies and strains are compared as their species. Each row gets one class, strongest evidence first, and keeps the evidence in `match_evidence` and `matched_ncbi`.
+
+| Class | Meaning |
+|---|---|
+| `duplicate_declared` | The record names an INSDC assembly, WGS project or BioSample that NCBI lists for the same species. |
+| `duplicate_lengths` | Its chromosome lengths match an NCBI assembly of the same species, each within 0.5%. This is used for DNA Zoo layouts and for converted genomes. |
+| `probable_duplicate_length` | Same species, and total length within 0.05% of an NCBI assembly. |
+| `same_species_chromosome` | A different assembly of a species that NCBI has at chromosome level. |
+| `same_species_lower_level` | NCBI has the species, but no chromosome-level assembly of it. |
+| `new_species` | NCBI lists no assembly of the species. |
+| `not_metazoan`, `too_small`, `not_chromosome_level`, `no_ncbi_taxid`, `genus_only` | Set aside. `too_small` (under 10 Mb) catches complete mitochondrial genomes that GWH files as "Complete genome". |
+
+`other_source_matches` lists rows from another external source with the same species and total length, the same assembly shared twice. A DNA Zoo assembly's draft (`derived_from`) is reported, but does not make it a duplicate: the Hi-C assembly is a different assembly.
+
+## Conversion
+
+`convert` writes, for accession `ACC` (the `catalog_id` with `:` replaced by `_`), the files `dlChrs` and `dlPepGff` publish for an NCBI assembly:
+
+- `ACC.scaffold_df.all.tsv` and `ACC.scaffold_df.chr.tsv`, in NCBI sequence-report columns, with the source sequence name as `genbank_accession` and one added column, `chromosome_call`;
+- `ACC.chr.fasta.gz`, the kept sequences at 80 columns, written and checked by the same code as an NCBI download;
+- with an annotation, `ACC.gff` and `ACC.pep`: NCBI-style gene, mRNA and CDS lines with `protein_id` on every CDS, and one protein per `protein_id`.
+
+`scripts/NCBIgff2chrom.py` reads these unchanged.
+
+An NCBI sequence report says which sequences are chromosomes; an external FASTA does not. The call is made in this order, and recorded for each sequence:
+
+1. **GWH headers.** GWH writes the molecule into each header (`Chromosome 1`, `Mitochondrion`).
+2. **Sequence names.** `chr1`, `Chr_X`, `LG3`, `chromosome_2`, `Superscaffold_4` and the like count as chromosomes, but not `random`, `unplaced`, `Un` or `contig` names.
+3. **The stated count.** When the source states a haploid number (a DNA Zoo karyotype, a figshare description), the converter takes that many of the longest sequences.
+4. **Sizes alone.** It takes the longest sequences above the first five-fold drop in length, if they hold at least 70% of the assembly. A warning says to check these.
+
+Organelle sequences are found by name and are dropped by the same rule as NCBI's (`src/nuclear.py`). A warning is also given when the smallest chromosome is under twice the largest other sequence, or when the chromosomes hold under 70% of the assembly.
+
+Proteins are matched to transcripts by name: the transcript ID, the common `-RA`/`-PA`, `.t`/`.p` and `mRNA`/`protein` swaps, or a `transcript=` tag in the protein header. If fewer than 90% match, or no protein FASTA is given, they are translated from the CDS, one chromosome in memory at a time. Protein IDs are prefixed with the accession (`ACC-<transcript>`), so they are unique across the database, as NCBI's are. Internal stop codons are written as `X` and counted.
+
+## Not done here
+
+- **Bringing a converted genome into a build.** The build downloads every selected accession from NCBI. An external accession needs its converted files placed in the genome folder, and a selection route that the refresh review and Genbargo can check.
+- **Checking each repository's reuse terms.** Each genome's terms still need checking.

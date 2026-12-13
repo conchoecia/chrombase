@@ -298,6 +298,10 @@ python scripts/cleanup_unused_genomes.py --dry-run --config config.yaml
 
 It checks both routes by default. Use `--annotated` or `--unannotated` to inspect one. Omitting `--dry-run` deletes the listed directories. Check any pinned historical manifests and analysis inputs separately before deleting a directory.
 
+## Genomes deposited outside INSDC
+
+`scripts/external_genomes.py` lists chromosome-scale animal genomes from Genome Warehouse (CNCB-NGDC), DNA Zoo and figshare. It checks each against the NCBI listing the scrape uses, so an assembly already in INSDC is not added twice. It also converts their FASTA, GFF or GTF, and protein files into the files the build writes for an NCBI assembly. None of these genomes is cleared for a build yet. See [`docs/external-genomes.md`](docs/external-genomes.md).
+
 ## Recovering citations for the genomes in a database
 
 A database built by chrombase can hold thousands of assemblies, each one the
