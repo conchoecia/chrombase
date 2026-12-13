@@ -329,8 +329,19 @@ def test_figshare_stops_when_blocked_and_skips_a_private_item():
             return None                                    # a 404: nothing to record
 
     assert figshare.catalog(Fake(lambda i: i == 5), queries=["q"]) == []
-    with pytest.raises(RuntimeError, match="blocking"):
-        figshare.catalog(Fake(lambda i: True), queries=["q"])
+    with pytest.raises(RuntimeError, match="still blocks"):
+        figshare.catalog(Fake(lambda i: True), queries=["q"], sleep=lambda s: None)
+    # Blocked for items 10-39 on the first pass only: after one pause every item is read again.
+    seen, pauses = [], []
+
+    class Recovering(Fake):
+        def get_json(self, url, data=None, allow_missing=False):
+            if not url.endswith("/search"):
+                seen.append(int(url.rsplit("/", 1)[1]))
+            return super().get_json(url, data, allow_missing)
+
+    figshare.catalog(Recovering(lambda i: i >= 10 and not pauses), queries=["q"], sleep=pauses.append)
+    assert len(pauses) == 1 and seen[-30:] == list(range(10, 40))
 
 
 def test_fetch_download_resumes_a_dropped_transfer(tmp_path):

@@ -45,7 +45,7 @@ def cmd_catalog(args):
         rows = dnazoo.catalog(client, limit=args.limit, progress=_progress)
     else:
         from external_genomes import figshare
-        rows = figshare.catalog(client, progress=_progress, workers=args.workers)
+        rows = figshare.catalog(client, progress=_progress)          # one item at a time
     cat.write(rows, args.out)
     _progress(f"{len(rows)} rows written to {args.out}")
 

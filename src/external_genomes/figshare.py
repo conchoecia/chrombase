@@ -149,16 +149,23 @@ def record(item):
     )
 
 
-REFUSALS_BEFORE_STOP = 25
+REFUSALS_BEFORE_PAUSE = 25
+PAUSE_SECONDS = 600
+MAX_PAUSES = 30
 
 
-def catalog(client, queries=QUERIES, progress=None, workers=1):
-    """figshare blocks clients that ask too fast (HTTP 403 for every request), so
-    this asks one item at a time and stops after REFUSALS_BEFORE_STOP 403s in a
-    row. A single 403 is a private item and is skipped, uncached."""
-    import threading
+def catalog(client, queries=QUERIES, progress=None, sleep=None):
+    """Read every matching item, one at a time.
+
+    figshare blocks a client for some minutes after a few hundred requests
+    (HTTP 403 for every request). After REFUSALS_BEFORE_PAUSE 403s in a row this
+    waits PAUSE_SECONDS and goes back to the first refused item, at most
+    MAX_PAUSES times. A 403 followed by a success is a private item: skipped,
+    never cached.
+    """
+    import time
     import urllib.error
-    from concurrent.futures import ThreadPoolExecutor
+    sleep = sleep or time.sleep
     ids = []
     for query in queries:
         found = search(client, query, progress=progress)
@@ -167,31 +174,33 @@ def catalog(client, queries=QUERIES, progress=None, workers=1):
         if progress:
             progress(f"figshare search {query}: {len(found)} hits, {len(ids)} items so far")
     rows = [None] * len(ids)
-    refused = {"run": 0, "items": []}
-    lock = threading.Lock()
-
-    def one(k):
+    refused, private, pauses, k = [], [], 0, 0
+    while k < len(ids):
         try:
             item = client.get_json(f"{API}/articles/{ids[k]}", allow_missing=True)
         except urllib.error.HTTPError as error:
             if error.code != 403:
                 raise
-            with lock:
-                refused["run"] += 1
-                refused["items"].append(ids[k])
-                if refused["run"] >= REFUSALS_BEFORE_STOP:
-                    raise RuntimeError(f"figshare refused {refused['run']} requests in a row: it is blocking "
-                                       "this client. Wait, then rerun; finished items are cached.") from error
-            return k
-        with lock:
-            refused["run"] = 0
+            refused.append(k)
+            k += 1
+            if len(refused) >= REFUSALS_BEFORE_PAUSE:
+                if pauses >= MAX_PAUSES:
+                    raise RuntimeError(f"figshare still blocks this client after {MAX_PAUSES} pauses; "
+                                       "rerun later: finished items are cached.") from error
+                pauses += 1
+                if progress:
+                    progress(f"figshare is blocking this client at item {refused[0]}/{len(ids)}; "
+                             f"pause {pauses}, {PAUSE_SECONDS} s")
+                sleep(PAUSE_SECONDS)
+                k, refused = refused[0], []
+            continue
+        private += refused
+        refused = []
         rows[k] = record(item) if item else None
-        return k
-
-    with ThreadPoolExecutor(workers) as pool:
-        for done, _ in enumerate(pool.map(one, range(len(ids))), 1):
-            if progress and done % 500 == 0:
-                progress(f"figshare items {done}/{len(ids)}")
-    if progress and refused["items"]:
-        progress(f"figshare: {len(refused['items'])} items refused (private): {refused['items'][:20]}")
+        k += 1
+        if progress and k % 500 == 0:
+            progress(f"figshare items {k}/{len(ids)}")
+    private += refused
+    if progress and private:
+        progress(f"figshare: {len(private)} items refused as private: {[ids[i] for i in private][:20]}")
     return [r for r in rows if r]
