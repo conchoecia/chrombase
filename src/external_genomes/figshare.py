@@ -22,7 +22,7 @@ QUERIES = [
     '"Hi-C" "genome assembly"', '"genome assembly" chromosome', '"reference genome" chromosome',
     '"pseudochromosome"', '"pseudo-chromosome"',
 ]
-_FASTA = re.compile(r"\.(?:fa|fasta|fna|fas|fsa|faa|seq)(?:\.(?:soft|hard)?masked)?(?:\.gz|\.bgz|\.bz2|\.xz|\.zst)?$", re.I)
+_FASTA = re.compile(r"\.(?:fa|fasta|fna|fas|fsa|faa|seq)(?:\.\w*masked)?(?:\.gz|\.bgz|\.bz2|\.xz|\.zst)?$", re.I)
 _ARCHIVE = re.compile(r"\.(?:zip|tar|tar\.gz|tgz|tar\.bz2|rar|7z)$", re.I)
 _GFF = re.compile(r"\.(?:gff3?|gtf)(?:\.gz|\.bz2|\.xz)?$", re.I)
 # File names are matched word by word ("Pep" in Peponocephala or "rna" in infernalis is not a match).

@@ -12,7 +12,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from external_genomes import catalog, convert, dedup, dnazoo, figshare, gwh  # noqa: E402
+from external_genomes import catalog, convert, dedup, dnazoo, figshare, genomeark, gigadb, gwh  # noqa: E402
 from external_genomes.taxonomy import Taxonomy, annotate  # noqa: E402
 
 # ---------------------------------------------------------------- helpers
@@ -464,3 +464,83 @@ def test_gwh_page_pubmed_links_and_paper_lookup():
     papers.fill(rows, Fake())
     assert rows[0]["doi"] == "10.1126/sciadv.aax5751" and rows[0]["paper_title"] == "Genomic evidence"
     assert rows[1]["paper_title"] == "From Crossref"
+
+
+def test_gigadb_dataset_rows_pair_files_and_skip_contacts():
+    base = "https://example.org/100614/"
+    files = [("Tr_chr_assembly.fasta.gz", "Genome sequence", 206_000_000), ("Tr_con_assembly.fasta.gz", "Genome sequence", 187_000_000),
+             ("Tr_chr_genome.gff.gz", "Annotation", 1_000_000), ("Tr_con_genome.gff.gz", "Annotation", 9_000_000),
+             ("Tr_chr_repeat_annotation.gff.gz", "Annotation", 90_000_000), ("Tr_chr_pep.fa.gz", "Protein sequence", 4_000_000),
+             ("Tr_con_pep.fa.gz", "Protein sequence", 7_000_000), ("Tr_chr_cds.fa.gz", "Coding sequence", 60_000_000),
+             ("Tr_chr_proteins.fasta", "Protein sequence", 30_000_000)]
+    data = {"dataset": {"dataset_id": 100614, "doi": "10.5524/100614", "publication_date": "July 01, 2019",
+                        "title": "Supporting data for \"A Chromosomal-Level Genome Assembly for <i>Triatoma rubrofasciata</i>\"",
+                        "description": "Assembled into 11 chromosomes.", "submitter_email": "person@example.org",
+                        "additional_details": {"peer_reviewed_pubs": [{"doi": "10.1093/gigascience/giz089", "pmid": "31425588"}],
+                                               "accessions": {"gigadb": ["BioProject:PRJNA516044", "BioSample :SRR1"]}}},
+            "files": [{"file_name": n, "data_type": t, "file_size": z, "url": base + n,
+                       "file_attributes": [{"MD5 checksum": "abc"}] if n.endswith("assembly.fasta.gz") else "none"}
+                      for n, t, z in files],
+            "samples": [{"scientific_name": "Triatoma rubrofasciata", "taxonomic_id": 162384}]}
+    [row] = gigadb.records(data)
+    assert row["catalog_id"] == "GIGADB:100614" and row["organism_name"] == "Triatoma rubrofasciata"
+    assert row["level"] == "Chromosome" and row["chromosome_count"] == 11 and row["license"].startswith("CC0")
+    assert row["genome_url"].endswith("Tr_chr_assembly.fasta.gz") and row["genome_md5"] == "abc"
+    assert row["gff_url"].endswith("Tr_chr_genome.gff.gz")                 # goes with the chr genome, not repeats
+    assert row["protein_url"].endswith("Tr_chr_proteins.fasta")            # GigaDB's protein type: never the genome
+    assert row["bioproject"] == "PRJNA516044" and row["doi"] == "10.1093/gigascience/giz089" and row["pmid"] == "31425588"
+    assert "person@example.org" not in json.dumps(row)
+    # Two species: each row gets only the files its name ties to; a species without a genome file gets none.
+    data["samples"] = [{"scientific_name": "Gigantopelta aegis", "taxonomic_id": 1},
+                       {"scientific_name": "Chrysomallon squamiferum", "taxonomic_id": 2},
+                       {"scientific_name": "Bathymodiolus sp.", "taxonomic_id": 3}]
+    data["files"] = [{"file_name": n, "data_type": "Genome sequence", "file_size": 900_000_000, "url": base + n}
+                     for n in ("Gigantopelta_aegis_genome.fa", "Chrysomallon_squamiferum_genome.fa")]
+    rows = gigadb.records(data)
+    assert [(r["catalog_id"], r["genome_url"].rsplit("/", 1)[1]) for r in rows] == [
+        ("GIGADB:100614:Gigantopelta_aegis", "Gigantopelta_aegis_genome.fa"),
+        ("GIGADB:100614:Chrysomallon_squamiferum", "Chrysomallon_squamiferum_genome.fa")]
+
+
+GENOMEARK_PAGE = """---
+name: Ichthyosaura alpestris
+name_: Ichthyosaura_alpestris
+taxon_id: 8320
+genbank_pri: aIchAlp1:GCA_000000009.1
+pri1seq: https://s3.amazonaws.com/genomeark/species/Ichthyosaura_alpestris/aIchAlp1/assembly_vgp_HiC_2.0/aIchAlp1.pri.asm.20240101.fasta.gz
+pri1version: assembly_vgp_HiC_2.0
+pri1length: '25000000000'
+pri1date: 2024-01-01
+hpa3seq: https://s3.amazonaws.com/genomeark/species/Ichthyosaura_alpestris/aIchAlp3/assembly_curated/aIchAlp3.hap1.cur.20261128.fasta.gz
+hpa3version: assembly_curated
+hpa3length: '25611388779'
+hpa3date: 2026-11-28
+hpb3seq: https://s3.amazonaws.com/genomeark/species/Ichthyosaura_alpestris/aIchAlp3/assembly_curated/aIchAlp3.hap2.cur.20261128.fasta.gz
+hpb3version: assembly_curated
+hpb3length: '25652434952'
+hpb3date: 2026-11-28
+hpa2seq: https://s3.amazonaws.com/genomeark/species/Ichthyosaura_alpestris/aIchAlp3/assembly_vgp_HiC_2.0/aIchAlp3.hap1.asm.20260101.fasta.gz
+hpa2version: assembly_vgp_HiC_2.0
+hpa2date: 2026-01-01
+---
+"""
+
+
+def test_genomeark_page_rows_and_tolid_match(taxdump):
+    rows = genomeark.records(genomeark.front_matter(GENOMEARK_PAGE))
+    by = {r["source_id"]: r for r in rows}
+    assert set(by) == {"aIchAlp1", "aIchAlp3"}
+    curated = by["aIchAlp3"]
+    assert curated["catalog_id"] == "GENOMEARK:aIchAlp3.hap1.cur.20261128" and curated["level"] == "Chromosome"
+    assert int(curated["total_length"]) == 25611388779 and "aIchAlp3.hap2.cur.20261128" in curated["notes"]
+    assert curated["genome_url"].startswith("https://genomeark.s3.amazonaws.com/species/")
+    assert "reserves genome-wide analyses" in curated["notes"]             # no GenBank accession yet
+    assert by["aIchAlp1"]["level"] == "" and by["aIchAlp1"]["insdc_mentions"] == ["GCA_000000009.1"]
+    # The ToLID in an NCBI assembly name marks the same individual as a duplicate.
+    listing = [{"Assembly Accession": "GCA_000000010.1", "Organism Taxonomic ID": "7001", "Assembly Level": "Chromosome",
+                "Assembly Name": "aIchAlp3.hap1.1", "Assembly Stats Total Sequence Length": "25600000000"}]
+    row = catalog.empty_row(catalog_id="GENOMEARK:x", source="GenomeArk", assembly_name="aIchAlp3.hap1.cur.20261128",
+                            ncbi_taxid=7001, level="Chromosome", lineage_metazoa="True", total_length=25_000_000_000)
+    dedup.check([row], listing, taxdump)
+    assert row["dedup_class"] == "duplicate_declared" and row["matched_ncbi"] == "GCA_000000010.1"
+    assert [dedup.tolid(x) for x in ("fAbrBra2.1", "bAcaCab1.hap1.1", "ASM123v1", "Aten_1.0")] == ["fAbrBra2", "bAcaCab1", "", ""]

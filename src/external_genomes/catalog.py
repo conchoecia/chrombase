@@ -28,7 +28,7 @@ _LEVELS = {"chromosome": "Chromosome", "complete genome": "Complete Genome", "co
 
 CHROMOSOME_CLAIM = re.compile(
     r"chromosome[- ]?(?:level|scale|length|anchored|resolved)|telomere[- ]to[- ]telomere|\bT2T\b|gap[- ]free"
-    r"|pseudo-?chromosome|chromosomal[- ]level", re.I)
+    r"|pseudo-?chromosome|chromosomal[- ](?:level|scale|genome|assembly)", re.I)
 _COUNT = re.compile(
     r"\b(\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+"
     r"(?:\w+[- ])?(?:pseudo-?)?chromosomes\b|\b(?:anchored|assigned|organi[sz]ed|placed|clustered)\s+"

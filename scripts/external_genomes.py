@@ -46,6 +46,15 @@ def cmd_catalog(args):
     elif args.source == "dnazoo":
         from external_genomes import dnazoo
         rows = dnazoo.catalog(client, limit=args.limit, progress=_progress)
+    elif args.source == "gigadb":
+        from external_genomes import gigadb
+        rows = gigadb.catalog(client, limit=args.limit, progress=_progress)
+    elif args.source == "listed":
+        from external_genomes import listed
+        rows = listed.catalog(args.listed or listed.DEFAULT)
+    elif args.source == "genomeark":
+        from external_genomes import genomeark
+        rows = genomeark.catalog(client, limit=args.limit, progress=_progress)
     else:
         from external_genomes import figshare
         rows = figshare.catalog(client, progress=_progress)          # one item at a time
@@ -141,12 +150,34 @@ def cmd_export(args):
 
 
 def cmd_fetch(args):
+    from concurrent.futures import ThreadPoolExecutor
     from external_genomes import fetch
-    rows = [r for r in cat.read(args.catalog) if r["catalog_id"] == args.id]
-    if len(rows) != 1:
-        sys.exit(f"{args.id} is not in {args.catalog} exactly once")
+    rows = cat.read(args.catalog)
+    if args.id:
+        wanted = [r for r in rows if r["catalog_id"] in set(args.id)]
+        missing = set(args.id) - {r["catalog_id"] for r in wanted}
+        if missing:
+            sys.exit(f"not in {args.catalog}: {', '.join(sorted(missing))}")
+    elif args.candidates:
+        wanted = [r for r in rows if r.get("selection", "").startswith("candidate")]
+    else:
+        sys.exit("give --id or --candidates")
     client = Client(args.cache)
-    print(json.dumps(fetch.fetch_row(rows[0], client, args.store, args.client_label), indent=2))
+
+    def one(row):
+        try:
+            return row["catalog_id"], "ok", fetch.fetch_row(row, client, args.store, args.client_label)
+        except Exception as error:                  # one failed genome must not stop the rest; the log keeps it
+            return row["catalog_id"], f"failed: {error}", {}
+
+    failed = 0
+    with ThreadPoolExecutor(max_workers=args.workers) as pool:
+        for n, (catalog_id, outcome, result) in enumerate(pool.map(one, wanted), 1):
+            failed += outcome != "ok"
+            print(f"{n}/{len(wanted)}\t{catalog_id}\t{outcome}\t{len(result)} files", flush=True)
+    print(f"{len(wanted) - failed} of {len(wanted)} rows complete; rerun to resume the rest")
+    if failed:
+        sys.exit(1)
 
 
 def cmd_convert(args):
@@ -161,7 +192,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("catalog")
-    p.add_argument("--source", choices=["gwh", "dnazoo", "figshare"], required=True)
+    p.add_argument("--source", choices=["gwh", "dnazoo", "figshare", "gigadb", "genomeark", "listed"], required=True)
+    p.add_argument("--listed", help="hand-made list for --source listed (default data/external_genomes_listed.tsv)")
     p.add_argument("--cache", required=True, help="folder for cached responses; a rerun repeats no request")
     p.add_argument("--out", required=True)
     p.add_argument("--interval", type=float, default=0.5, help="seconds between requests (default 0.5)")
@@ -206,7 +238,10 @@ def main(argv=None):
     p.set_defaults(func=cmd_figshare_inventory)
     p = sub.add_parser("fetch")
     p.add_argument("--catalog", required=True)
-    p.add_argument("--id", required=True, help="catalog_id of the row to download")
+    p.add_argument("--id", action="append", help="catalog_id of a row to download (repeatable)")
+    p.add_argument("--candidates", action="store_true",
+                   help="download every row whose selection is a candidate (a genome NCBI lacks at chromosome scale)")
+    p.add_argument("--workers", type=int, default=1, help="rows downloaded at once (default 1)")
     p.add_argument("--cache", required=True)
     p.add_argument("--store", required=True,
                    help="permanent download store: files are kept read-only under STORE/<source>/<accession>/ "

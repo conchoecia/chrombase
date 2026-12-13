@@ -42,6 +42,14 @@ SELECTION = {
     "new_species": "candidate: species not in NCBI",
 }
 _LEVEL_ORDER = ["Complete Genome", "Chromosome", "Scaffold", "Contig"]
+# A Tree of Life ID (VGP, DToL, EBP): lower-case clade prefix, 3+3 or 3+4 letters of the binomial, individual number.
+# NCBI assembly names start with it ("fAbrBra2.1", "bAcaCab1.hap1.1"), so it names the individual sequenced.
+TOLID = re.compile(r"^([a-z]{1,2}[A-Z][a-z]{2}[A-Z][a-z]{2,3}\d+)(?:\.|$)")
+
+
+def tolid(name):
+    match = TOLID.match((name or "").strip())
+    return match.group(1) if match else ""
 
 
 def load_listing(path):
@@ -90,6 +98,8 @@ def check(rows, listing, taxonomy, chromosome_map=None, external_lengths=None):
             value = (n.get(key) or "").strip()
             if value:
                 by_id.setdefault(value.split(".")[0] if key == "WGS project accession" else value, []).append(n)
+        if tolid(n.get("Assembly Name")):
+            by_id.setdefault("tolid:" + tolid(n["Assembly Name"]), []).append(n)
 
     newest = {}
     for row in rows:                       # GWH lists some assemblies twice: GWHxxxx00000000 and GWHxxxx00000000.1
@@ -147,12 +157,14 @@ def check(rows, listing, taxonomy, chromosome_map=None, external_lengths=None):
 
         tokens = [t.strip() for t in str(row.get("insdc_mentions", "")).split(";")
                   + [row.get("biosample", ""), row.get("bioproject", "")] if t and t.strip()]
+        if tolid(row.get("assembly_name")):
+            tokens.append("tolid:" + tolid(row["assembly_name"]))
         mine = external_lengths.get(row["catalog_id"])
         total = _int(row.get("total_length"))
         row["checks_possible"] = ",".join(name for name, ok in (("identifiers", tokens), ("chromosome lengths", mine),
                                                                 ("total length", total)) if ok) or "none"
 
-        # 1. Declared INSDC identifiers: assembly, WGS project, BioSample or BioProject.
+        # 1. Declared INSDC identifiers: assembly, WGS project, BioSample or BioProject; or the same ToLID.
         for token in tokens:
             for n in by_id.get(token, []) + (by_id.get(token.split(".")[0], []) if "." in token else []):
                 if taxonomy.species_of(int(n["Organism Taxonomic ID"])) in compare:
