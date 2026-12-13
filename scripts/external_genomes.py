@@ -6,7 +6,7 @@
   lengths   read DNA Zoo layout files for chromosome lengths (no FASTA download)
   dedup     check the merged catalog against the NCBI listing and chromosome map
   figshare-inventory  every figshare item the searches found, with a rule-based call on whether it shares a genome
-  fetch     download one row's genome, GFF and protein FASTA, checking MD5 sums where the source has them
+  fetch     download one row's files into a permanent store, checking MD5 sums and logging the speed
   convert   turn downloaded files into the files the Chrombase build writes for an NCBI assembly
 
 Example:
@@ -124,7 +124,7 @@ def cmd_fetch(args):
     if len(rows) != 1:
         sys.exit(f"{args.id} is not in {args.catalog} exactly once")
     client = Client(args.cache)
-    print(json.dumps(fetch.fetch_row(rows[0], client, args.out_dir), indent=2))
+    print(json.dumps(fetch.fetch_row(rows[0], client, args.store, args.client_label), indent=2))
 
 
 def cmd_convert(args):
@@ -176,7 +176,10 @@ def main(argv=None):
     p.add_argument("--catalog", required=True)
     p.add_argument("--id", required=True, help="catalog_id of the row to download")
     p.add_argument("--cache", required=True)
-    p.add_argument("--out-dir", required=True)
+    p.add_argument("--store", required=True,
+                   help="permanent download store: files are kept read-only under STORE/<source>/<accession>/ "
+                        "and never deleted; each transfer's speed is logged in STORE/downloads.tsv")
+    p.add_argument("--client-label", default="", help="a name for this machine in the speed log")
     p.set_defaults(func=cmd_fetch)
     p = sub.add_parser("convert")
     p.add_argument("--accession", required=True, help="the catalog_id, e.g. FIGSHARE:35275384.1")

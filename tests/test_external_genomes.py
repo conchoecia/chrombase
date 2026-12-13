@@ -6,6 +6,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import os
+
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -304,12 +306,16 @@ def test_fetch_download_checks_length_and_md5(tmp_path):
     source.write_bytes(b">a\nACGT\n" * 100)
     good = hashlib.md5(source.read_bytes()).hexdigest()
     url = source.as_uri()
-    assert download(url, tmp_path / "ok", good, source.stat().st_size) == good
-    with pytest.raises(ValueError):
+    from external_genomes.fetch import TransferError
+    stats = download(url, tmp_path / "ok", good, source.stat().st_size)
+    assert stats["md5"] == good and stats["bytes_total"] == source.stat().st_size
+    assert not os.access(tmp_path / "ok", os.W_OK)                       # verified files are read-only
+    with pytest.raises(TransferError):
         download(url, tmp_path / "bad_md5", "0" * 32)
-    with pytest.raises(IOError):
-        download(url, tmp_path / "short", "", source.stat().st_size + 1)
-    assert not (tmp_path / "short.partial").exists() and not (tmp_path / "short").exists()
+    assert (tmp_path / f"bad_md5.md5-mismatch-{good}").exists()           # kept, not deleted
+    with pytest.raises(TransferError):
+        download(url, tmp_path / "short", "", source.stat().st_size + 1, pause=lambda a: None)
+    assert (tmp_path / "short.partial").exists() and not (tmp_path / "short").exists()
 
 
 def test_figshare_stops_when_blocked_and_skips_a_private_item():
@@ -370,7 +376,8 @@ def test_fetch_download_resumes_a_dropped_transfer(tmp_path):
     try:
         url = f"http://127.0.0.1:{server.server_address[1]}/genome.fa.gz"
         md5 = hashlib.md5(payload).hexdigest()
-        assert download(url, tmp_path / "g.fa.gz", md5, len(payload), timeout=5) == md5
+        stats = download(url, tmp_path / "g.fa.gz", md5, len(payload), timeout=5, pause=lambda a: None)
+        assert stats["md5"] == md5 and stats["attempts"] == 2
         assert calls[0] == 0 and calls[-1] == len(payload) // 2
     finally:
         server.shutdown()
@@ -402,3 +409,19 @@ def test_figshare_inventory_row_identifiers_and_verdicts():
     assert figshare.inventory_row(78, None)["genome_assembly"] == "unknown"
     empty = figshare.inventory_row(79, {"id": 79, "title": "Genome paper", "files": [], "is_metadata_record": True})
     assert empty["genome_assembly"] == "no"
+
+
+def test_fetch_row_keeps_files_and_logs_speed(tmp_path):
+    import csv as _csv
+    from external_genomes import catalog as cat
+    from external_genomes.fetch import fetch_row
+    src = tmp_path / "genome.fa.gz"
+    src.write_bytes(b">a\nACGT\n" * 1000)
+    row = cat.empty_row(catalog_id="FIGSHARE:1.1", source="figshare", genome_url=src.as_uri(),
+                        genome_bytes=src.stat().st_size)
+    store = tmp_path / "store"
+    first = fetch_row(row, None, store, "test")
+    assert first["genome"][0].endswith("figshare/FIGSHARE_1.1/genome.fa.gz")
+    fetch_row(row, None, store, "test")                                   # already there: not fetched again
+    log = list(_csv.DictReader(open(store / "downloads.tsv"), delimiter="\t"))
+    assert len(log) == 1 and log[0]["outcome"] == "ok" and log[0]["client"] == "test" and log[0]["mb_per_s"]

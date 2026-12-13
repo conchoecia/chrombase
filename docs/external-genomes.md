@@ -26,12 +26,30 @@ python3 $S lengths  --cache cache/ --catalog catalog.tsv --out dnazoo_lengths.ts
 python3 $S dedup    --catalog catalog.tsv --taxdump taxdump/ \
     --ncbi-listing input/33208_<date>.tsv --chromosome-map output/33208_<date>_chromosome_map.tsv \
     --lengths dnazoo_lengths.tsv --out checked.tsv
-python3 $S fetch    --catalog checked.tsv --id FIGSHARE:35275384.1 --cache cache/ --out-dir dl/
-python3 $S convert  --accession FIGSHARE:35275384.1 --genome dl/<genome> --gff dl/<gff> --protein dl/<protein> \
+python3 $S fetch    --catalog checked.tsv --id FIGSHARE:35275384.1 --cache cache/ --store store/ --client-label <machine>
+python3 $S convert  --accession FIGSHARE:35275384.1 --genome store/figshare/FIGSHARE_35275384.1/<genome> \
+    --gff store/figshare/FIGSHARE_35275384.1/<gff> --protein store/figshare/FIGSHARE_35275384.1/<protein> \
     --source figshare --chromosome-count 14 --out-dir converted/
 ```
 
-`fetch` checks each file's length against the server's Content-Length and the catalog, and its MD5 against the source's sum where there is one (figshare, DNA Zoo single-part uploads, GWH `_md5.txt`). It writes to `<name>.partial` and renames only a file that passes.
+`fetch` downloads into a permanent store, `STORE/<source>/<accession>/`, because some sources are slow. It checks each file's length against the server's Content-Length and the catalog. It checks the MD5 against the source's sum where there is one: figshare, DNA Zoo single-part uploads and GWH `_md5.txt`. Nothing in the store is deleted:
+
+- A verified file is made read-only and is not downloaded again.
+- A short transfer stays as `<name>.partial`, and the next run resumes it with a Range request.
+- A file that fails its MD5 is kept as `<name>.md5-mismatch-<md5>`.
+
+Every transfer is logged in `STORE/downloads.tsv`, with bytes, seconds, MB/s, attempts and resumed bytes.
+
+Timed downloads of one real file from each source, December 2026, from three academic networks:
+
+| Source | MB/s |
+|---|---|
+| figshare | 106–130 |
+| DNA Zoo | 32–53 |
+| NCBI FTP (for comparison) | 25–38 |
+| GWH | 0.5–1.3 |
+
+At GWH's rate, a 1 GB genome takes 15 to 30 minutes.
 
 `taxdump/` is NCBI's `taxdump.tar.gz` unpacked (`names.dmp`, `nodes.dmp`, `merged.dmp`). The NCBI listing and chromosome map are the scrape's own files. Every request is cached under `--cache`, so a rerun or an interrupted run repeats nothing.
 
