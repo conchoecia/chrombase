@@ -231,7 +231,9 @@ def read_proteins(path):
                 name, parts = fields[0], []
                 for token in fields[1:]:
                     key, _, value = token.partition("=")
-                    if key.lower() in ("transcript", "mrna", "parent", "transcript_id", "rna", "tid") and value:
+                    # GWH writes mRNA=<GWHT accession> and OriTrascriptID=<submitter's transcript id>.
+                    if key.lower() in ("transcript", "mrna", "parent", "transcript_id", "rna", "tid",
+                                       "oritrascriptid", "oritranscriptid", "oriid") and value:
                         aliases.setdefault(value.strip(";"), name)
             else:
                 parts.append(line.strip())

@@ -363,3 +363,13 @@ def test_fetch_download_resumes_a_dropped_transfer(tmp_path):
         assert calls[0] == 0 and calls[-1] == len(payload) // 2
     finally:
         server.shutdown()
+
+
+def test_read_proteins_takes_gwh_transcript_tags(tmp_path):
+    from external_genomes.convert import read_proteins
+    faa = tmp_path / "p.faa"
+    faa.write_text(">GWHPTEST000001.1\tmRNA=GWHTTEST000001.1\tGene=GWHGTEST000001.1\tOriID=g1.t1\t"
+                   "OriTrascriptID=g1.t1\tOriGeneID=g1\nMKV\n")
+    sequences, aliases = read_proteins(faa)
+    assert sequences == {"GWHPTEST000001.1": "MKV"}
+    assert aliases["g1.t1"] == aliases["GWHTTEST000001.1"] == "GWHPTEST000001.1"
