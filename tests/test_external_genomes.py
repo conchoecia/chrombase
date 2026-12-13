@@ -177,6 +177,7 @@ def test_dedup_tiers(taxdump):
         row("H", ncbi_taxid=7003, total_length=480_000_000, source="GWH", derived_from="GCA_000000002.1"),
         row("I", ncbi_taxid=7001, total_length=700_100_000, source="GWH"),
         row("J", ncbi_taxid=7001, total_length=16_000, source="GWH", level="Complete Genome"),
+        row("K", ncbi_taxid=7001, total_length=500_100_000, source="DNA Zoo", derived_from="GCA_000000002.1"),
     ]
     lengths = {"C": [401_000_000, 299_000_000, 199_500_000, 1_000]}
     dedup.check(rows, listing, taxdump, chromosome_map, lengths)
@@ -184,7 +185,9 @@ def test_dedup_tiers(taxdump):
     assert got == {"A": "duplicate_declared", "B": "probable_duplicate_length", "C": "duplicate_lengths",
                    "D": "same_species_chromosome", "E": "new_species", "F": "not_metazoan",
                    "G": "not_chromosome_level", "H": "same_species_chromosome", "I": "same_species_chromosome",
-                   "J": "too_small"}
+                   "J": "too_small", "K": "same_species_chromosome"}
+    # K re-scaffolds the contigs of a scaffold-level NCBI assembly: not a duplicate, an upgrade.
+    assert rows[10]["upgrades_ncbi"].startswith("GCA_000000002.1 (Scaffold): total 500,000,000 bp")
     assert "built on GCA_000000002.1" in rows[7]["match_evidence"]
     assert rows[3]["other_source_matches"] == "I" and rows[8]["other_source_matches"] == "D"
 
@@ -284,3 +287,18 @@ def test_convert_refuses_what_it_cannot_call(tmp_path):
     with pytest.raises(convert.ConversionError):
         convert.convert("FIGSHARE:2.1", dup, tmp_path / "out")
     assert convert.file_accession("DNAZOO:Addax_nasomaculatus__ASM1959352v1") == "DNAZOO_Addax_nasomaculatus__ASM1959352v1"
+
+
+def test_fetch_download_checks_length_and_md5(tmp_path):
+    import hashlib
+    from external_genomes.fetch import download
+    source = tmp_path / "src.fa.gz"
+    source.write_bytes(b">a\nACGT\n" * 100)
+    good = hashlib.md5(source.read_bytes()).hexdigest()
+    url = source.as_uri()
+    assert download(url, tmp_path / "ok", good, source.stat().st_size) == good
+    with pytest.raises(ValueError):
+        download(url, tmp_path / "bad_md5", "0" * 32)
+    with pytest.raises(IOError):
+        download(url, tmp_path / "short", "", source.stat().st_size + 1)
+    assert not (tmp_path / "short.partial").exists() and not (tmp_path / "short").exists()

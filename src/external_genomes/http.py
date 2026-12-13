@@ -27,7 +27,7 @@ class Client:
         return hashlib.sha256((url + "\0" + (data or "")).encode()).hexdigest()
 
     def get(self, url, data=None, headers=None, allow_missing=False):
-        """Return the body as text, or None for a 404 when allow_missing is set."""
+        """Return the body as text, or None for a 403, 404 or 410 when allow_missing is set."""
         path = self.cache / self._key(url, data) if self.cache else None
         if path and path.exists():
             cached = json.loads(path.read_text())
@@ -59,7 +59,7 @@ class Client:
                 with urllib.request.urlopen(request, timeout=self.timeout) as response:
                     return response.read().decode("utf-8", errors="replace")
             except urllib.error.HTTPError as error:
-                if error.code == 404 and allow_missing:
+                if error.code in (403, 404, 410) and allow_missing:   # private, missing or withdrawn
                     return None
                 if error.code not in (429, 500, 502, 503, 504) or attempt == self.retries:
                     raise

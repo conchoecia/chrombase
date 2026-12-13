@@ -31,6 +31,8 @@ python3 $S convert  --accession FIGSHARE:35275384.1 --genome dl/<genome> --gff d
     --source figshare --chromosome-count 14 --out-dir converted/
 ```
 
+`fetch` checks each file's length against the server's Content-Length and the catalog, and its MD5 against the source's sum where there is one (figshare, DNA Zoo single-part uploads, GWH `_md5.txt`). It writes to `<name>.partial` and renames only a file that passes.
+
 `taxdump/` is NCBI's `taxdump.tar.gz` unpacked (`names.dmp`, `nodes.dmp`, `merged.dmp`). The NCBI listing and chromosome map are the scrape's own files. Every request is cached under `--cache`, so a rerun or an interrupted run repeats nothing.
 
 ## The duplicate check
@@ -47,7 +49,11 @@ python3 $S convert  --accession FIGSHARE:35275384.1 --genome dl/<genome> --gff d
 | `new_species` | NCBI lists no assembly of the species. |
 | `not_metazoan`, `too_small`, `not_chromosome_level`, `no_ncbi_taxid`, `genus_only` | Set aside. `too_small` (under 10 Mb) catches complete mitochondrial genomes that GWH files as "Complete genome". |
 
-`other_source_matches` lists rows from another external source with the same species and total length, the same assembly shared twice. A DNA Zoo assembly's draft (`derived_from`) is reported, but does not make it a duplicate: the Hi-C assembly is a different assembly.
+Only a chromosome-level NCBI assembly makes a row a duplicate. When a row matches a scaffold- or contig-level NCBI assembly, by a named identifier or by total length, the match goes in `upgrades_ncbi` and the row is classed by species: it would add chromosome scale that NCBI lacks. A DNA Zoo assembly's draft (`derived_from`) goes there too when NCBI holds it below chromosome level. `match_evidence` says when NCBI files that draft under another species: DNA Zoo's *Ailurus fulgens* is built on NCBI's *Ailurus styani* draft, and its *Mammuthus primigenius* on an African elephant draft.
+
+Species are compared as NCBI's taxonomy names them, so a row is `new_species` when NCBI lists no assembly under that taxid. That can be a naming difference rather than a new animal. Read `match_evidence` before counting such a row as new.
+
+`other_source_matches` lists rows from another external source with the same species and total length, the same assembly shared twice.
 
 ## Conversion
 

@@ -14,8 +14,11 @@ The evidence is tiered, strongest first, and each row keeps all of it:
 too_small marks assemblies under MIN_GENOME_BP: GWH files complete mitochondrial
 genomes under the level "Complete genome".
 
-A DNA Zoo assembly's draft (derived_from) is reported but is not evidence of a
-duplicate: the Hi-C assembly differs from the draft it was built on.
+Only a chromosome-level NCBI assembly can make a row a duplicate. A match to a
+scaffold- or contig-level NCBI assembly (the same contigs, for example a DNA Zoo
+Hi-C assembly built on an INSDC draft) is kept in match_evidence and
+upgrades_ncbi, and the row is classed by species: it would add chromosome
+scale that NCBI does not have.
 """
 import csv
 from collections import defaultdict
@@ -24,7 +27,7 @@ TOTAL_TOLERANCE = 0.0005      # 0.05% of the total length
 LENGTH_TOLERANCE = 0.005      # 0.5% per chromosome; DNA Zoo layouts only approximate gap lengths
 CHROMOSOME_LEVELS = {"Chromosome", "Complete Genome"}
 MIN_GENOME_BP = 10_000_000
-RESULT_COLUMNS = ["dedup_class", "matched_ncbi", "match_evidence", "ncbi_species_assemblies",
+RESULT_COLUMNS = ["dedup_class", "matched_ncbi", "match_evidence", "upgrades_ncbi", "ncbi_species_assemblies",
                   "ncbi_species_chromosome_assemblies", "ncbi_species_best_level", "other_source_matches"]
 _LEVEL_ORDER = ["Complete Genome", "Chromosome", "Scaffold", "Contig"]
 
@@ -100,13 +103,24 @@ def check(rows, listing, taxonomy, chromosome_map=None, external_lengths=None):
             row["dedup_class"] = "genus_only"
         evidence, matched = [], []
 
+        lower = []           # same assembly or contigs, but NCBI has it below chromosome level
+
+        def note(n, text):
+            if n["Assembly Level"] in CHROMOSOME_LEVELS:
+                matched.append(n["Assembly Accession"])
+                evidence.append(text)
+            else:
+                lower.append(f"{n['Assembly Accession']} ({n['Assembly Level']}): {text}")
+
         # 1. Declared INSDC identifiers.
         for token in str(row.get("insdc_mentions", "")).split(";") + [row.get("biosample", "")]:
             token = token.strip()
+            if not token:
+                continue
             for n in by_id.get(token, []) + by_id.get(token.split(".")[0], []):
                 if taxonomy.species_of(int(n["Organism Taxonomic ID"])) == species:
-                    matched.append(n["Assembly Accession"])
-                    evidence.append(f"names {token}")
+                    note(n, f"names {token}")
+        row["upgrades_ncbi"] = "; ".join(dict.fromkeys(lower))
         if matched:
             row.update(dedup_class="duplicate_declared", matched_ncbi=";".join(dict.fromkeys(matched)),
                        match_evidence="; ".join(dict.fromkeys(evidence)))
@@ -132,11 +146,11 @@ def check(rows, listing, taxonomy, chromosome_map=None, external_lengths=None):
             for n in ncbi:
                 theirs = _int(n.get("Assembly Stats Total Sequence Length"))
                 if theirs and abs(total - theirs) <= TOTAL_TOLERANCE * theirs:
-                    matched.append(n["Assembly Accession"])
-                    evidence.append(f"{n['Assembly Accession']} total {theirs:,} bp against {total:,} bp")
+                    note(n, f"total {theirs:,} bp against {total:,} bp")
+            row["upgrades_ncbi"] = "; ".join(dict.fromkeys(lower))
             if matched:
                 row.update(dedup_class="probable_duplicate_length", matched_ncbi=";".join(matched),
-                           match_evidence="; ".join(evidence))
+                           match_evidence="; ".join(f"{a} {e}" for a, e in zip(matched, evidence)))
                 continue
 
         if row.get("level") not in CHROMOSOME_LEVELS:
@@ -150,8 +164,19 @@ def check(rows, listing, taxonomy, chromosome_map=None, external_lengths=None):
             row["dedup_class"] = "same_species_chromosome"
         else:
             row["dedup_class"] = "same_species_lower_level"
-        if row.get("derived_from"):
-            row["match_evidence"] = f"built on {row['derived_from']}, a different assembly"
+        draft = (row.get("derived_from") or "").strip()
+        if draft:
+            found = by_id.get(draft, [])
+            if not found:
+                row["match_evidence"] = f"built on {draft}, which the NCBI listing does not hold"
+            else:
+                n = found[0]
+                text = f"built on {draft} ({n['Assembly Level']}, NCBI organism {n.get('Organism Name', '?')})"
+                if taxonomy.species_of(int(n["Organism Taxonomic ID"])) != species:
+                    text += "; NCBI files the draft under another species"
+                row["match_evidence"] = text
+                if n["Assembly Level"] not in CHROMOSOME_LEVELS:
+                    row["upgrades_ncbi"] = "; ".join(filter(None, [row["upgrades_ncbi"], f"{draft} ({n['Assembly Level']})"]))
 
     _cross_source(rows, taxonomy)
     return rows

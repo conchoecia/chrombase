@@ -16,16 +16,27 @@ def _name(url, role):
     return base if "." in base else f"{role}_{base}"      # figshare URLs end in a number
 
 
-def download(url, path, expected_md5="", chunk=1 << 22, timeout=120):
-    """Stream to path.partial, check the MD5 when one is known, then rename. Returns the MD5."""
+def download(url, path, expected_md5="", expected_bytes=None, chunk=1 << 22, timeout=120):
+    """Stream to path.partial, check its length and (when known) MD5, then rename. Returns the MD5.
+
+    A dropped connection can end the stream early without an error, so the byte
+    count is checked against Content-Length and the size the catalog recorded.
+    """
     path = Path(path)
     partial = path.with_name(path.name + ".partial")
     digest = hashlib.md5()
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    written = 0
     with urllib.request.urlopen(request, timeout=timeout) as response, open(partial, "wb") as out:
+        announced = response.headers.get("Content-Length")
         for block in iter(lambda: response.read(chunk), b""):
             digest.update(block)
             out.write(block)
+            written += len(block)
+    for label, size in (("Content-Length", announced), ("catalog size", expected_bytes)):
+        if size not in (None, "") and int(size) != written:
+            partial.unlink()
+            raise IOError(f"{url}: received {written:,} bytes, {label} is {int(size):,}")
     actual = digest.hexdigest()
     if expected_md5 and actual != expected_md5.lower():
         partial.unlink()
@@ -52,7 +63,7 @@ def fetch_row(row, client, out_dir):
         if path.exists() and expected and _md5(path) == expected:
             result[role] = (str(path), expected, True)
             continue
-        actual = download(url, path, expected)
+        actual = download(url, path, expected, row.get(f"{role}_bytes") or None)
         result[role] = (str(path), actual, bool(expected))
     return result
 

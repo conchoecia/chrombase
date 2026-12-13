@@ -71,7 +71,13 @@ def record(client, folder):
     notes = chrom.get("notes") or []
     karyotype = chrom.get("karyotype", "")
     url = lambda f: BUCKET + quote(folder + f[0]) if f and f[0] else ""
-    binomial = organism.get("binomial") or folder.rstrip("/").split("__")[0].replace("_", " ")
+    if not readme and not (genome and genome[0]):
+        return None                     # not an assembly folder ("annotations", "Preliminary")
+    from_folder = " ".join(folder.rstrip("/").split("__")[0].split("_")[:3])
+    binomial = organism.get("binomial") or from_folder
+    notes = [str(n) for n in notes if str(n).strip() not in ("", "}")]
+    if from_folder.lower() != binomial.lower():
+        notes.append(f"species candidates: {from_folder}")   # README typos and common names
     return empty_row(
         catalog_id=f"DNAZOO:{folder.rstrip('/')}", source="DNA Zoo", source_id=folder.rstrip("/"),
         landing_url=f"https://www.dnazoo.org/assemblies/{binomial.lower().replace(' ', '_')}",
@@ -89,7 +95,7 @@ def record(client, folder):
         gff_url=url(gff), gff_bytes=gff[1] or "", gff_md5=_md5(gff[2]),
         protein_url=url(protein), protein_bytes=protein[1] or "", protein_md5=_md5(protein[2]),
         assembly_layout_url=url(layout), has_annotation=bool(gff[0]),
-        notes="; ".join(str(n) for n in notes if str(n).strip() not in ("", "}")),
+        notes="; ".join(notes),
     )
 
 
@@ -98,7 +104,9 @@ def catalog(client, limit=None, progress=None):
     folders = [f for f in folders if f not in ("./",)][:limit]
     rows = []
     for i, folder in enumerate(folders, 1):
-        rows.append(record(client, folder))
+        row = record(client, folder)
+        if row:
+            rows.append(row)
         if progress and i % 50 == 0:
             progress(f"DNA Zoo {i}/{len(folders)}")
     return rows
@@ -115,9 +123,14 @@ def layout_lengths(text, gap=500):
     scaffolds = []
     for line in text.splitlines():
         if line.startswith(">"):
-            _, index, length = line[1:].split()
-            contig[int(index)] = int(length)
+            fields = line[1:].split()
+            if len(fields) != 3:
+                raise ValueError(f"not a Juicebox .assembly contig line: {line[:80]!r}")
+            contig[int(fields[1])] = int(fields[2])
         elif line.strip():
             members = [abs(int(x)) for x in line.split()]
+            missing = [m for m in members if m not in contig]
+            if missing:
+                raise ValueError(f"layout names contig {missing[0]}, which it does not define")
             scaffolds.append(sum(contig[m] for m in members) + gap * (len(members) - 1))
     return sorted(scaffolds, reverse=True)

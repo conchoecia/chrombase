@@ -66,7 +66,11 @@ def cmd_lengths(args):
         out.write("catalog_id\tlengths\n")
         for row in cat.read(args.catalog):
             if row["assembly_layout_url"] and row.get("lineage_metazoa") != "False":
-                lengths = dnazoo.layout_lengths(client.get(row["assembly_layout_url"]))
+                try:
+                    lengths = dnazoo.layout_lengths(client.get(row["assembly_layout_url"]))
+                except ValueError as error:
+                    _progress(f"{row['catalog_id']}: layout not read ({error})")
+                    continue
                 count = int(row["chromosome_count"]) if row["chromosome_count"] else 60
                 out.write(f"{row['catalog_id']}\t{','.join(map(str, lengths[:max(count + 5, 10)]))}\n")
 
