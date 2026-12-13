@@ -25,11 +25,31 @@ QUERIES = [
 _FASTA = re.compile(r"\.(?:fa|fasta|fna|fas|fsa|faa|seq)(?:\.(?:soft|hard)?masked)?(?:\.gz|\.bgz|\.bz2|\.xz|\.zst)?$", re.I)
 _ARCHIVE = re.compile(r"\.(?:zip|tar|tar\.gz|tgz|tar\.bz2|rar|7z)$", re.I)
 _GFF = re.compile(r"\.(?:gff3?|gtf)(?:\.gz|\.bz2|\.xz)?$", re.I)
-_NOT_GENOME = re.compile(r"prot|pep|cds|transcript|mrna|rna|repeat|\bte\b|telib|_lib|library|mito|\bmt\b|chloro|plastid"
-                         r"|busco|\best\b|ortho|align|\.aln|primer|probe|contig[s]?[._]|unplaced|unanchored|kmer"
-                         r"|reads|maker|braker|ncrna|trna|lncrna|mirna|snp|vcf|_te[._]|\bte[._]", re.I)
-_PROTEIN = re.compile(r"prot|pep|\.faa", re.I)
-_REPEAT = re.compile(r"repeat|\bte\b|_te[._]|transpos|rmsk|trf", re.I)
+# File names are matched word by word ("Pep" in Peponocephala or "rna" in infernalis is not a match).
+_NOT_GENOME_WORDS = {"cds", "mrna", "rna", "cdna", "te", "tes", "telib", "lib", "library", "mt", "mtdna", "chloroplast",
+                     "plastid", "cp", "busco", "est", "ests", "aln", "unplaced", "unanchored", "kmer", "kmers", "reads",
+                     "ncrna", "trna", "rrna", "lncrna", "mirna", "snp", "snps", "vcf", "gene", "genes", "longestiso",
+                     "trinity", "utr", "exon", "exons", "intron", "introns", "centromere", "telomere", "telomeres",
+                     "iso", "longest", "mito", "mitogenome", "mitochondria", "mitochondrion", "mitochondrial",
+                     "primer", "primers", "probe", "probes", "rmsk"}
+# Stems only where no genus starts the same way (Peponocephala, Protopterus: so no "pep" or "prot" stems).
+_NOT_GENOME_STEMS = ("transcript", "repeat", "ortholog", "orthogroup", "alignment", "isoform", "unigene", "transpos")
+_PROTEIN_WORDS = {"prot", "protein", "proteins", "proteome", "pep", "peps", "peptide", "peptides", "aa"}
+_REPEAT_WORDS = {"te", "tes", "trf", "rmsk", "edta"}
+_REPEAT_STEMS = ("repeat", "transpos")
+
+
+def _words(name):
+    """Lower-case words of a file name: split at punctuation, digits and camelCase boundaries."""
+    name = re.sub(r"([a-z])([A-Z])", r"\1 \2", name)          # longestIso -> longest Iso
+    name = re.sub(r"([A-Z]{2,})(?=[a-z])", r"\1 ", name)       # TEanno -> TE anno
+    return [w for w in re.split(r"[^a-z]+", name.lower()) if w]
+
+
+def _named(name, words=(), stems=()):
+    return any(w in words or w.startswith(stems) for w in _words(name)) if (words or stems) else False
+
+
 _GENOMIC_WORDS = re.compile(r"genom|assembl|chromosom", re.I)
 BINOMIAL = re.compile(r"\b([A-Z][a-z]{2,}(?:\s\([A-Z][a-z]+\))?\s[a-z]{3,}(?:\s(?:subsp\.\s)?[a-z]{3,})?)\b")
 _STOP = {"genome", "assembly", "chromosome", "level", "scale", "reference", "annotation", "data", "high", "quality",
@@ -71,11 +91,12 @@ def classify_files(files):
     for f in files:
         name, size = f.get("name", ""), int(f.get("size") or 0)
         if _GFF.search(name):
-            (other if _REPEAT.search(name) else gffs).append(f)
+            (other if _named(name, _REPEAT_WORDS, _REPEAT_STEMS) else gffs).append(f)
         elif _FASTA.search(name):
-            if _PROTEIN.search(name) and not re.search(r"genom", name, re.I):
+            if (_named(name, _PROTEIN_WORDS) or name.lower().endswith((".faa", ".faa.gz"))) \
+                    and not re.search(r"genom", name, re.I):
                 proteins.append(f)
-            elif size >= MIN_GENOME_BYTES and not _NOT_GENOME.search(name):
+            elif size >= MIN_GENOME_BYTES and not _named(name, _NOT_GENOME_WORDS, _NOT_GENOME_STEMS):
                 genomes.append(f)
             else:
                 other.append(f)

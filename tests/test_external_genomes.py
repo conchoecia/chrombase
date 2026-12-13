@@ -430,3 +430,17 @@ def test_fetch_row_keeps_files_and_logs_speed(tmp_path):
     fetch_row(row, None, store, "test")                                   # already there: not fetched again
     log = list(_csv.DictReader(open(store / "downloads.tsv"), delimiter="\t"))
     assert len(log) == 1 and log[0]["outcome"] == "ok" and log[0]["client"] == "test" and log[0]["mb_per_s"]
+
+
+def test_figshare_file_names_are_read_word_by_word():
+    from external_genomes.figshare import classify_files
+    genomes = ["Peponocephala_electra_genome.fa", "vampyroteuthis_infernalis_genome_unmasked_v2.0.fa.gz",
+               "C500_H1-12chr_withContig.fa", "Final_assembly_with_contigs.fasta", "genome.fa.masked",
+               "Protopterus_annectens.fasta.gz"]
+    not_genomes = ["Kpe.gene.fasta", "CD_final_gene.fa", "Dyckia_rariflora_HAP1.longestIso.fna",
+                   "Trinity_assembly.fasta.gz", "x_mitogenome.fasta", "AAGGDD_cds.fa"]
+    proteins = ["Peponocephala_electra_proteins.fa", "species.pep.fa", "Ptk.Protein.faa.gz"]
+    files = [{"name": n, "size": 10 ** 9} for n in genomes + not_genomes + proteins + ["hap1.TEanno.gff3", "Hap1.gff3"]]
+    found, _, gffs, prots = classify_files(files)
+    assert [f["name"] for f in found] == genomes
+    assert [f["name"] for f in prots] == proteins and [f["name"] for f in gffs] == ["Hap1.gff3"]
