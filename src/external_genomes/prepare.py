@@ -37,8 +37,8 @@ def _archive(path, name):
         magic = handle.read(4)
     if magic.startswith(b"PK\x03\x04"):
         return "zip"
-    if _TAR_NAME.search(name) or name.lower().endswith(".tar"):
-        return "tar" if tarfile.is_tarfile(path) else ""
+    if _TAR_NAME.search(name) or name.lower().endswith(".tar") or not re.search(r"\.(?:fa|fasta|fna)(?:\.gz)?$", name, re.I):
+        return "tar" if tarfile.is_tarfile(path) else ""   # figshare files often have no name: judge by the tar header
     return ""
 
 
@@ -71,9 +71,14 @@ def unpack(path, dest, name=None):
                    for m in archive.getmembers() if m.isfile() and not Path(m.name).name.startswith("._")]
         opener = archive.extractfile
     genomes, _, gffs, proteins = classify_files(members)
-    picks = {"genome": _genome_member(genomes),
-             "gff": max(gffs, key=lambda f: f["size"], default=None),
-             "protein": max(proteins, key=lambda f: f["size"], default=None)}
+    genome = _genome_member(genomes)
+    stem = genome["name"].split(".")[0].lower() if genome else ""
+
+    def paired(f):                                # annotation of the chosen genome before others, then the largest
+        return (bool(stem) and f["name"].split(".")[0].lower() == stem, f["size"])
+    picks = {"genome": genome,
+             "gff": max(gffs, key=paired, default=None),
+             "protein": max(proteins, key=paired, default=None)}
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
     out = {}

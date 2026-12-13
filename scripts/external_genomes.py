@@ -29,7 +29,8 @@ import json
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
 from external_genomes import catalog as cat  # noqa: E402
 from external_genomes.http import Client  # noqa: E402
 
@@ -142,6 +143,11 @@ def cmd_papers(args):
 def cmd_export(args):
     from external_genomes import dedup
     rows = [r for r in cat.read(args.catalog) if not args.source or r["source"] == args.source]
+    notes = _conversion_notes(args.notes)
+    for row in rows:                               # what checking the downloaded files found overrides the listing
+        note = notes.get(row["catalog_id"], {})
+        if note.get("exclude") and row.get("selection", "").startswith("candidate"):
+            row["selection"] = f"left out after checking the files: {note['exclude']} ({note['evidence']})"
     with open(args.out, "w", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=dedup.EXPORT_COLUMNS, delimiter="\t", lineterminator="\n")
         writer.writeheader()
@@ -192,6 +198,14 @@ def cmd_convert(args):
     print(json.dumps(report, indent=2))
 
 
+def _conversion_notes(path):
+    """{catalog_id: note} from the hand-kept conversion notes: a stated chromosome count, or why a row is left out."""
+    if not path or not Path(path).exists():
+        return {}
+    with open(path, newline="") as handle:
+        return {r["catalog_id"]: r for r in csv.DictReader(handle, delimiter="\t")}
+
+
 def _convert_many(args):
     """Convert every downloaded candidate (or each --id); one failure does not stop the rest."""
     from concurrent.futures import ThreadPoolExecutor
@@ -201,6 +215,16 @@ def _convert_many(args):
               or (args.candidates and r.get("selection", "").startswith("candidate"))]
     out = Path(args.out_dir)
     out.mkdir(parents=True, exist_ok=True)
+    notes = _conversion_notes(args.notes)
+    excluded = [r for r in wanted if notes.get(r["catalog_id"], {}).get("exclude")]
+    for row in excluded:
+        note = notes[row["catalog_id"]]
+        print(f"{row['catalog_id']}\texcluded: {note['exclude']} ({note['evidence']})", flush=True)
+    wanted = [r for r in wanted if r not in excluded]
+    for row in wanted:                             # a count found by hand, where the catalog states none
+        count = notes.get(row["catalog_id"], {}).get("chromosome_count")
+        if count and not row.get("chromosome_count"):
+            row["chromosome_count"] = count
     from external_genomes import convert
     done = [r for r in wanted if (out / convert.file_accession(r["catalog_id"]) /
                                   f"{convert.file_accession(r['catalog_id'])}.conversion.json").exists()]
@@ -271,6 +295,9 @@ def main(argv=None):
     p.add_argument("--source", help="only this source, e.g. GWH")
     p.add_argument("--out", required=True)
     p.set_defaults(func=cmd_export)
+    p.add_argument("--notes", default=str(ROOT / "data" / "external_genomes_conversion_notes.tsv"),
+                   help="hand-kept findings from checking downloaded files")
+
     p = sub.add_parser("figshare-inventory", help="every figshare item found, and whether it shares a genome assembly")
     p.add_argument("--cache", required=True)
     p.add_argument("--out", required=True)
@@ -298,6 +325,8 @@ def main(argv=None):
     p.add_argument("--id", action="append")
     p.add_argument("--store", help="the download store that fetch wrote")
     p.add_argument("--workers", type=int, default=1)
+    p.add_argument("--notes", default=str(ROOT / "data" / "external_genomes_conversion_notes.tsv"),
+                   help="hand-kept chromosome counts and exclusions found by checking downloaded files")
     p.add_argument("--gff", help="GFF3 or GTF annotation")
     p.add_argument("--protein", help="protein FASTA; proteins are translated from the CDS when it is missing")
     p.add_argument("--source", default="", help="gwh, dnazoo or figshare: chooses how chromosomes are recognised")

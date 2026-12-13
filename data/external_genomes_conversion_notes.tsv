@@ -1,0 +1,4 @@
+catalog_id	chromosome_count	exclude	evidence
+FIGSHARE:28639172.1		not chromosome-scale	downloaded FASTA checked: 5,616 contigs named ptg...l (assembler contig names); 90% of the 11.7 Gb lies in 1,381 sequences
+GENOMEARK:fLepSal2.hap1.cur.20250320		re-identified; NCBI has it	the GenomeArk bucket README says this individual is Melanonus zugmayeri, now fMelZyg2, which NCBI holds at chromosome level as GCA_057876845.1; the website page still names Lepidogalaxias salamandroides
+GENOMEARK:rAniWai1.hap1.cur.20251204		file not public	the GenomeArk website lists this FASTA, but the public bucket holds nothing under species/Anilios_waitii/ (HTTP 404, December 2026)

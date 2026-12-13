@@ -31,6 +31,7 @@ ORGANELLE = re.compile(r"mito|chrM\b|^MT$|^mt\b|_mt$|chloroplast|plastid|apicopl
 _CHR_NAME = re.compile(
     r"(?:^|[_.|-])(?:chr(?:omosome)?|lg|linkage[_-]?group|pseudo[_-]?chr(?:omosome)?|super[_-]?scaffold)"
     r"[_.-]?(\d{1,3}[A-Za-z]?|[XYZWUV]\d{0,2}|[IVX]{1,6}|[A-Z])$", re.I)
+_BARE_CHR = re.compile(r"^(?:\d{1,3}[A-Za-z]?|[XYZW]\d{0,2})$")
 _NOT_CHR = re.compile(r"random|unloc|unplaced|^chrun|^un\b|_un_|contig|ctg|fragment|debris|alt|hap2", re.I)
 _GWH_DESC = re.compile(r"^(Chromosome|Linkage Group|Plasmid|Mitochondrion|Chloroplast)\s*(\S*)", re.I)
 MIN_BREAK = 2.0          # smallest chromosome / largest other sequence, for a call made from sizes
@@ -114,6 +115,10 @@ def call_chromosomes(records, source="", chromosome_count=None):
     else:
         named = {n: m.group(1) for n, _, _ in nuclear
                  if (m := _CHR_NAME.search(n)) and not _NOT_CHR.search(n)}
+        if not named:                              # bare names: 1, 2, ... 38, Z, W
+            bare = {n: n for n, _, _ in nuclear if _BARE_CHR.match(n)}
+            numbered_scaffolds = len(bare) == len(nuclear) and min(r[2] for r in nuclear) < CHROMOSOME_ONLY_MIN_BP
+            named = bare if len(bare) >= 5 and not numbered_scaffolds else {}
         by_size = sorted(nuclear, key=lambda r: -r[2])
         if named and len(named) <= 200:
             chosen, method = set(named), "sequence names"

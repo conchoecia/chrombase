@@ -128,6 +128,9 @@ def test_figshare_item_to_row():
     assert row["source_doi"] == "10.6084/m9.figshare.123.v2"               # the deposit's own DOI
     assert row["doi"] == "10.1038/s41597-026-00001-1" and row["paper_title"] == "A cricket genome"
     assert figshare.record({**item, "files": item["files"][:2]}) is None   # no genome FASTA
+    contigs_and_chromosomes = [{"name": "Gt.fasta", "size": 700_000_000, "download_url": "u/ctg"},
+                               {"name": "Gt.chr.v1.fa.gz", "size": 180_000_000, "download_url": "u/chr"}]
+    assert figshare.record({**item, "files": contigs_and_chromosomes})["genome_url"] == "u/chr"
 
 
 # ---------------------------------------------------------------- taxonomy and duplicate check
@@ -293,6 +296,21 @@ def test_convert_gwh_headers_and_size_break(tmp_path):
     report = convert.convert("FIGSHARE:9.1", plain_genome, tmp_path / "plain")
     assert report["chromosome_call"] == "a break in sequence sizes" and report["chromosomes"] == 2
     assert any("sizes alone" in w for w in report["warnings"])
+
+
+def test_convert_takes_bare_chromosome_names(tmp_path):
+    genome = tmp_path / "bare.fa"
+    records = [(str(i), seq(3000 - 100 * i, i)) for i in range(1, 7)] + [("Z", seq(2500, 20)), ("W", seq(900, 21)),
+                                                                         ("h2tg000007l", seq(2000, 22))]
+    genome.write_text(fasta_text(records))
+    report = convert.convert("FIGSHARE:3.1", genome, tmp_path / "bare")
+    rows = tsv(tmp_path / "bare" / "FIGSHARE_3.1.scaffold_df.chr.tsv")
+    assert report["chromosome_call"] == "sequence names"
+    assert [r["chr_name"] for r in rows] == ["1", "2", "3", "4", "5", "6", "Z", "W"]
+    numbered = tmp_path / "numbered.fa"                          # numbered scaffolds are not chromosomes
+    numbered.write_text(fasta_text([(str(i), seq(1000, i)) for i in range(1, 9)]))
+    with pytest.raises(convert.ConversionError):
+        convert.convert("FIGSHARE:4.1", numbered, tmp_path / "numbered")
 
 
 def test_convert_refuses_what_it_cannot_call(tmp_path):
@@ -546,6 +564,20 @@ def test_genomeark_page_rows_and_tolid_match(taxdump):
     assert [dedup.tolid(x) for x in ("fAbrBra2.1", "bAcaCab1.hap1.1", "ASM123v1", "Aten_1.0")] == ["fAbrBra2", "bAcaCab1", "", ""]
 
 
+def test_dedup_matches_wgs_masters_and_flags_unlisted_insdc_deposits(taxdump):
+    listing = [{"Assembly Accession": "GCA_000000011.1", "Organism Taxonomic ID": "7001", "Assembly Level": "Chromosome",
+                "WGS project accession": "JBYQQL01", "Assembly Stats Total Sequence Length": "700000000"}]
+    base = dict(source="figshare", level="Chromosome", lineage_metazoa="True", total_length=500_000_000)
+    named_master = catalog.empty_row(catalog_id="FIGSHARE:1.1", ncbi_taxid=7001, insdc_mentions=["JBYQQL000000000"], **base)
+    held = catalog.empty_row(catalog_id="FIGSHARE:2.1", ncbi_taxid=7002,                 # NCBI lacks the species
+                             insdc_mentions=["PRJNA1435544", "JBWDIK000000000", "SAMN47834112"], **base)
+    dedup.check([named_master, held], listing, taxdump)
+    assert named_master["dedup_class"] == "duplicate_declared"            # a master accession names the WGS project
+    assert held["dedup_class"] == "new_species"
+    assert held["selection"].startswith("candidate, but check first: names JBWDIK000000000,")
+    assert "SAMN" not in held["selection"] and "PRJNA" not in held["selection"]
+
+
 def test_unpack_takes_genome_annotation_and_proteins_from_archives(tmp_path):
     import tarfile
     import zipfile
@@ -572,3 +604,12 @@ def test_unpack_takes_genome_annotation_and_proteins_from_archives(tmp_path):
     plain_fasta = tmp_path / "genome.fa"
     plain_fasta.write_bytes(genome)
     assert prepare.unpack(plain_fasta, tmp_path / "none") == {}
+    unnamed = tmp_path / "genome_57115679"                      # figshare download name: a tar with no extension
+    with tarfile.open(unnamed, "w:gz") as t:
+        for name, data in [("a/SpA.fa", genome), ("a/SpA.gff3", gff), ("a/SpA.pep", proteins),
+                           ("b/SpB.fa", genome[:-1000] + b"\n"), ("b/SpB.gff3", gff + b"#" * 99)]:
+            member = tmp_path / Path(name).name
+            member.write_bytes(data)
+            t.add(member, arcname=name)
+    got = prepare.unpack(unnamed, tmp_path / "unnamed")
+    assert {k: v.name for k, v in got.items()} == {"genome": "SpA.fa", "gff": "SpA.gff3", "protein": "SpA.pep"}
