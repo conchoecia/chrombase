@@ -149,7 +149,15 @@ def record(item):
     )
 
 
-def catalog(client, queries=QUERIES, progress=None, workers=3):
+REFUSALS_BEFORE_STOP = 25
+
+
+def catalog(client, queries=QUERIES, progress=None, workers=1):
+    """figshare blocks clients that ask too fast (HTTP 403 for every request), so
+    this asks one item at a time and stops after REFUSALS_BEFORE_STOP 403s in a
+    row. A single 403 is a private item and is skipped, uncached."""
+    import threading
+    import urllib.error
     from concurrent.futures import ThreadPoolExecutor
     ids = []
     for query in queries:
@@ -159,9 +167,24 @@ def catalog(client, queries=QUERIES, progress=None, workers=3):
         if progress:
             progress(f"figshare search {query}: {len(found)} hits, {len(ids)} items so far")
     rows = [None] * len(ids)
+    refused = {"run": 0, "items": []}
+    lock = threading.Lock()
 
     def one(k):
-        item = client.get_json(f"{API}/articles/{ids[k]}", allow_missing=True)
+        try:
+            item = client.get_json(f"{API}/articles/{ids[k]}", allow_missing=True)
+        except urllib.error.HTTPError as error:
+            if error.code != 403:
+                raise
+            with lock:
+                refused["run"] += 1
+                refused["items"].append(ids[k])
+                if refused["run"] >= REFUSALS_BEFORE_STOP:
+                    raise RuntimeError(f"figshare refused {refused['run']} requests in a row: it is blocking "
+                                       "this client. Wait, then rerun; finished items are cached.") from error
+            return k
+        with lock:
+            refused["run"] = 0
         rows[k] = record(item) if item else None
         return k
 
@@ -169,4 +192,6 @@ def catalog(client, queries=QUERIES, progress=None, workers=3):
         for done, _ in enumerate(pool.map(one, range(len(ids))), 1):
             if progress and done % 500 == 0:
                 progress(f"figshare items {done}/{len(ids)}")
+    if progress and refused["items"]:
+        progress(f"figshare: {len(refused['items'])} items refused (private): {refused['items'][:20]}")
     return [r for r in rows if r]

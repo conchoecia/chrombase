@@ -10,9 +10,9 @@ The scrape reads NCBI's listing, which holds everything deposited in INSDC (NCBI
 |---|---|---|
 | Genome Warehouse (GWH), CNCB-NGDC | the animal folder index on the download server; the public assembly API for unversioned accessions; the assembly page for versioned ones and for every chromosome-level assembly | Requests are spaced and cached; the server is slow (about 4 s a page), so a full run takes hours. Trinity transcriptome folders are skipped. Submitter contact details are never read. |
 | DNA Zoo | the public bucket listing and each folder's `README.json`; the Juicebox `.assembly` layout for chromosome lengths | Listed through the Wasabi endpoint; the AWS endpoint refuses object reads. `derived_from` is the INSDC draft each Hi-C assembly was built on. |
-| figshare | the search API (`QUERIES` in `src/external_genomes/figshare.py`) and each item's metadata and file list | No assembly metadata: level, chromosome count and species are read from the title, description and tags, and marked as such. figshare returns at most 10,000 hits per query; the log says when a query reached that limit. |
+| figshare | the search API (`QUERIES` in `src/external_genomes/figshare.py`), keeping hits whose titles mention a genome, assembly or chromosome, then each item's metadata and file list | No assembly metadata: level, chromosome count and species are read from the title, description and tags, and marked as such. figshare returns at most 10,000 hits per query; the log says when a query reached that limit. figshare blocks clients that ask quickly (403 for every request), so items are read one at a time, at most one a second (`--workers 1 --interval 1`), and the run stops after 25 refusals in a row. A rerun continues from the cache. |
 
-Not covered yet: CNGB's CNSA, Zenodo, Dryad, GigaDB and GenomeArk. Ensembl, UCSC GenArk, ENA and DDBJ are not read because they hold INSDC assemblies.
+Not covered yet: CNGB's CNSA, Zenodo, Dryad, GigaDB and GenomeArk. In DNA Zoo, the six assemblies under `Preliminary/` (DNA Zoo marks them unfinished), and the older annotations under `annotations/`; two species have an annotation only there (*Mesocricetus auratus*, *Chinchilla*). Ensembl, UCSC GenArk, ENA and DDBJ are not read because they hold INSDC assemblies.
 
 ## Steps
 
@@ -37,19 +37,19 @@ python3 $S convert  --accession FIGSHARE:35275384.1 --genome dl/<genome> --gff d
 
 ## The duplicate check
 
-`dedup` compares each catalog row with the NCBI listing at species level: subspecies and strains are compared as their species. Each row gets one class, strongest evidence first, and keeps the evidence in `match_evidence` and `matched_ncbi`.
+`dedup` compares each catalog row with the NCBI listing at species level: subspecies and strains are compared as their species. Each row gets one class, strongest evidence first, and keeps the evidence in `match_evidence` and `matched_ncbi`. `checks_possible` names the checks the row had data for: `identifiers`, `chromosome lengths`, `total length`, or `none`. A figshare row usually has identifiers at most, so a figshare `same_species_*` or `new_species` call says only that no named identifier matched. Converting the genome gives its chromosome lengths, and rerunning `dedup` with them settles it.
 
 | Class | Meaning |
 |---|---|
-| `duplicate_declared` | The record names an INSDC assembly, WGS project or BioSample that NCBI lists for the same species. |
+| `duplicate_declared` | The record names an INSDC assembly, WGS project, BioSample or BioProject that NCBI lists for the same species. |
 | `duplicate_lengths` | Its chromosome lengths match an NCBI assembly of the same species, each within 0.5%. This is used for DNA Zoo layouts and for converted genomes. |
 | `probable_duplicate_length` | Same species, and total length within 0.05% of an NCBI assembly. |
-| `same_species_chromosome` | A different assembly of a species that NCBI has at chromosome level. |
+| `same_species_chromosome` | NCBI has the species at chromosome level, and none of the checks that could run found this assembly there. See `checks_possible`. |
 | `same_species_lower_level` | NCBI has the species, but no chromosome-level assembly of it. |
 | `new_species` | NCBI lists no assembly of the species. |
 | `not_metazoan`, `too_small`, `not_chromosome_level`, `no_ncbi_taxid`, `genus_only` | Set aside. `too_small` (under 10 Mb) catches complete mitochondrial genomes that GWH files as "Complete genome". |
 
-Only a chromosome-level NCBI assembly makes a row a duplicate. When a row matches a scaffold- or contig-level NCBI assembly, by a named identifier or by total length, the match goes in `upgrades_ncbi` and the row is classed by species: it would add chromosome scale that NCBI lacks. A DNA Zoo assembly's draft (`derived_from`) goes there too when NCBI holds it below chromosome level. `match_evidence` says when NCBI files that draft under another species: DNA Zoo's *Ailurus fulgens* is built on NCBI's *Ailurus styani* draft, and its *Mammuthus primigenius* on an African elephant draft.
+Only a chromosome-level NCBI assembly makes a row a duplicate. When a row matches a scaffold- or contig-level NCBI assembly, by a named identifier or by total length, the match goes in `upgrades_ncbi` and the row is classed by species: it would add chromosome scale that NCBI lacks. A DNA Zoo assembly's draft (`derived_from`) goes there too when NCBI holds it below chromosome level. When NCBI files that draft under another species, `match_evidence` says so and the duplicate checks also search that species' assemblies. DNA Zoo's *Ailurus fulgens* is built on NCBI's *Ailurus styani* draft, and its *Mammuthus primigenius* on an African elephant draft.
 
 Species are compared as NCBI's taxonomy names them, so a row is `new_species` when NCBI lists no assembly under that taxid. That can be a naming difference rather than a new animal. Read `match_evidence` before counting such a row as new.
 

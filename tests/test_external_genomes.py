@@ -156,7 +156,7 @@ def test_dedup_tiers(taxdump):
     listing = [
         {"Assembly Accession": "GCA_000000001.1", "Organism Taxonomic ID": "7001", "Assembly Level": "Chromosome",
          "Assembly Stats Total Sequence Length": "1000000000", "WGS project accession": "JAAAAA000000000",
-         "Assembly BioSample Accession": "SAMN1"},
+         "Assembly BioSample Accession": "SAMN1", "Assembly BioSample BioProject Accession": "PRJNA1"},
         {"Assembly Accession": "GCA_000000002.1", "Organism Taxonomic ID": "7003", "Assembly Level": "Scaffold",
          "Assembly Stats Total Sequence Length": "500000000"},
     ]
@@ -178,6 +178,10 @@ def test_dedup_tiers(taxdump):
         row("I", ncbi_taxid=7001, total_length=700_100_000, source="GWH"),
         row("J", ncbi_taxid=7001, total_length=16_000, source="GWH", level="Complete Genome"),
         row("K", ncbi_taxid=7001, total_length=500_100_000, source="DNA Zoo", derived_from="GCA_000000002.1"),
+        row("L", ncbi_taxid=7001, bioproject="PRJNA1"),                                # BioProject, same species
+        row("M", ncbi_taxid=7002, bioproject="PRJNA1"),                                # BioProject, other species
+        row("N", ncbi_taxid=7002, total_length=1_000_100_000, source="DNA Zoo",       # draft filed under 7001
+            derived_from="GCA_000000001.1"),
     ]
     lengths = {"C": [401_000_000, 299_000_000, 199_500_000, 1_000]}
     dedup.check(rows, listing, taxdump, chromosome_map, lengths)
@@ -185,7 +189,11 @@ def test_dedup_tiers(taxdump):
     assert got == {"A": "duplicate_declared", "B": "probable_duplicate_length", "C": "duplicate_lengths",
                    "D": "same_species_chromosome", "E": "new_species", "F": "not_metazoan",
                    "G": "not_chromosome_level", "H": "same_species_chromosome", "I": "same_species_chromosome",
-                   "J": "too_small", "K": "same_species_chromosome"}
+                   "J": "too_small", "K": "same_species_chromosome", "L": "duplicate_declared",
+                   "M": "new_species", "N": "probable_duplicate_length"}
+    checks = {r["catalog_id"]: r["checks_possible"] for r in rows}
+    assert checks["A"] == "identifiers" and checks["D"] == "total length" and checks["M"] == "identifiers"
+    assert checks["C"] == "chromosome lengths,total length"
     # K re-scaffolds the contigs of a scaffold-level NCBI assembly: not a duplicate, an upgrade.
     assert rows[10]["upgrades_ncbi"].startswith("GCA_000000002.1 (Scaffold): total 500,000,000 bp")
     assert "built on GCA_000000002.1" in rows[7]["match_evidence"]
@@ -302,3 +310,56 @@ def test_fetch_download_checks_length_and_md5(tmp_path):
     with pytest.raises(IOError):
         download(url, tmp_path / "short", "", source.stat().st_size + 1)
     assert not (tmp_path / "short.partial").exists() and not (tmp_path / "short").exists()
+
+
+def test_figshare_stops_when_blocked_and_skips_a_private_item():
+    import urllib.error
+    from external_genomes import figshare
+
+    class Fake:
+        def __init__(self, refuse):
+            self.refuse = refuse
+
+        def get_json(self, url, data=None, allow_missing=False):
+            if url.endswith("/search"):
+                return [{"id": i, "title": f"Chromosome-level genome assembly {i}"} for i in range(40)] \
+                    if '"page": 1,' in data else []
+            if self.refuse(int(url.rsplit("/", 1)[1])):
+                raise urllib.error.HTTPError(url, 403, "Forbidden", {}, None)
+            return None                                    # a 404: nothing to record
+
+    assert figshare.catalog(Fake(lambda i: i == 5), queries=["q"]) == []
+    with pytest.raises(RuntimeError, match="blocking"):
+        figshare.catalog(Fake(lambda i: True), queries=["q"])
+
+
+def test_fetch_download_resumes_a_dropped_transfer(tmp_path):
+    import hashlib
+    import http.server
+    import threading
+    from external_genomes.fetch import download
+    payload = bytes(range(256)) * 4000
+    calls = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            start = int(self.headers["Range"].split("=")[1].rstrip("-")) if self.headers.get("Range") else 0
+            calls.append(start)
+            body = payload[start:]
+            self.send_response(206 if start else 200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body[:len(body) // 2] if not start else body)   # first transfer stops halfway
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{server.server_address[1]}/genome.fa.gz"
+        md5 = hashlib.md5(payload).hexdigest()
+        assert download(url, tmp_path / "g.fa.gz", md5, len(payload), timeout=5) == md5
+        assert calls[0] == 0 and calls[-1] == len(payload) // 2
+    finally:
+        server.shutdown()

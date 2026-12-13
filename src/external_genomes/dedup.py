@@ -28,7 +28,7 @@ LENGTH_TOLERANCE = 0.005      # 0.5% per chromosome; DNA Zoo layouts only approx
 CHROMOSOME_LEVELS = {"Chromosome", "Complete Genome"}
 MIN_GENOME_BP = 10_000_000
 RESULT_COLUMNS = ["dedup_class", "matched_ncbi", "match_evidence", "upgrades_ncbi", "ncbi_species_assemblies",
-                  "ncbi_species_chromosome_assemblies", "ncbi_species_best_level", "other_source_matches"]
+                  "ncbi_species_chromosome_assemblies", "ncbi_species_best_level", "checks_possible", "other_source_matches"]
 _LEVEL_ORDER = ["Complete Genome", "Chromosome", "Scaffold", "Contig"]
 
 
@@ -73,7 +73,8 @@ def check(rows, listing, taxonomy, chromosome_map=None, external_lengths=None):
         except (TypeError, ValueError):
             continue
         by_species[species].append(n)
-        for key in ("Assembly Accession", "WGS project accession", "Assembly BioSample Accession"):
+        for key in ("Assembly Accession", "WGS project accession", "Assembly BioSample Accession",
+                    "Assembly BioSample BioProject Accession"):
             value = (n.get(key) or "").strip()
             if value:
                 by_id.setdefault(value.split(".")[0] if key == "WGS project accession" else value, []).append(n)
@@ -83,6 +84,15 @@ def check(rows, listing, taxonomy, chromosome_map=None, external_lengths=None):
         taxid = _int(row.get("ncbi_taxid"))
         species = taxonomy.species_of(taxid) if taxid else None
         ncbi = by_species.get(species, []) if species else []
+        # A DNA Zoo assembly built on an NCBI draft filed under another species is
+        # also compared with that species' assemblies.
+        compare = {species}
+        draft_rows = by_id.get((row.get("derived_from") or "").strip(), [])
+        if draft_rows:
+            other = taxonomy.species_of(int(draft_rows[0]["Organism Taxonomic ID"]))
+            if other and other != species:
+                compare.add(other)
+        pool = [n for sp in compare if sp for n in by_species.get(sp, [])]   # for the duplicate tiers only
         if species:
             levels = [n["Assembly Level"] for n in ncbi]
             result["ncbi_species_assemblies"] = len(ncbi)
@@ -112,13 +122,17 @@ def check(rows, listing, taxonomy, chromosome_map=None, external_lengths=None):
             else:
                 lower.append(f"{n['Assembly Accession']} ({n['Assembly Level']}): {text}")
 
-        # 1. Declared INSDC identifiers.
-        for token in str(row.get("insdc_mentions", "")).split(";") + [row.get("biosample", "")]:
-            token = token.strip()
-            if not token:
-                continue
-            for n in by_id.get(token, []) + by_id.get(token.split(".")[0], []):
-                if taxonomy.species_of(int(n["Organism Taxonomic ID"])) == species:
+        tokens = [t.strip() for t in str(row.get("insdc_mentions", "")).split(";")
+                  + [row.get("biosample", ""), row.get("bioproject", "")] if t and t.strip()]
+        mine = external_lengths.get(row["catalog_id"])
+        total = _int(row.get("total_length"))
+        row["checks_possible"] = ",".join(name for name, ok in (("identifiers", tokens), ("chromosome lengths", mine),
+                                                                ("total length", total)) if ok) or "none"
+
+        # 1. Declared INSDC identifiers: assembly, WGS project, BioSample or BioProject.
+        for token in tokens:
+            for n in by_id.get(token, []) + (by_id.get(token.split(".")[0], []) if "." in token else []):
+                if taxonomy.species_of(int(n["Organism Taxonomic ID"])) in compare:
                     note(n, f"names {token}")
         row["upgrades_ncbi"] = "; ".join(dict.fromkeys(lower))
         if matched:
@@ -127,11 +141,10 @@ def check(rows, listing, taxonomy, chromosome_map=None, external_lengths=None):
             continue
 
         # 2. Chromosome lengths.
-        mine = external_lengths.get(row["catalog_id"])
         count = _int(row.get("chromosome_count"))
         if mine:
             top = mine[:count] if count and count <= len(mine) else mine
-            for n in ncbi:
+            for n in pool:
                 theirs = chromosome_map.get(n["Assembly Accession"])
                 if theirs and lengths_match(top[:len(theirs)], theirs) and len(top) >= len(theirs):
                     matched.append(n["Assembly Accession"])
@@ -141,9 +154,8 @@ def check(rows, listing, taxonomy, chromosome_map=None, external_lengths=None):
                 continue
 
         # 3. Total length.
-        total = _int(row.get("total_length"))
         if total:
-            for n in ncbi:
+            for n in pool:
                 theirs = _int(n.get("Assembly Stats Total Sequence Length"))
                 if theirs and abs(total - theirs) <= TOTAL_TOLERANCE * theirs:
                     note(n, f"total {theirs:,} bp against {total:,} bp")
