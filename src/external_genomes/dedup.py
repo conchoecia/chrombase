@@ -245,7 +245,8 @@ def _cross_source(rows, taxonomy):
 
 EXPORT_COLUMNS = [
     "catalog_id", "source", "accession", "organism_name", "ncbi_taxid", "taxid_method", "level", "chromosome_count",
-    "total_length", "release_date", "assembly_name", "title", "landing_url", "download_folder",
+    "total_length", "release_date", "assembly_name", "title", "landing_url", "source_doi", "source_doi_url",
+    "download_folder",
     "doi", "doi_url", "pmid", "pubmed_url", "paper_title", "publication", "bioproject", "biosample",
     "insdc_mentions", "derived_from", "genome_url", "genome_bytes", "gff_url", "protein_url", "checksum_url",
     "license", "dedup_class", "selection", "matched_ncbi", "match_evidence", "upgrades_ncbi", "checks_possible",
@@ -263,6 +264,7 @@ def export_row(row):
     out.update(accession=row["catalog_id"].split(":", 1)[-1],
                download_folder=genome.rsplit("/", 1)[0] + "/" if "download.cncb.ac.cn" in genome else "",
                doi_url=f"https://doi.org/{doi}" if doi else "",
+               source_doi_url=f"https://doi.org/{row['source_doi']}" if row.get("source_doi") else "",
                pubmed_url=f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/" if pmid else "")
     return out
 

@@ -112,6 +112,7 @@ def test_figshare_item_to_row():
             "description": "<p>The assembly was anchored to 14 chromosomes. Also at NCBI as GCA_000000001.1.</p>",
             "tags": ["Gryllus testus", "Chromosome-level genome assembly"], "published_date": "2026-12-10T00:00:00Z",
             "doi": "10.6084/m9.figshare.123.v2", "license": {"name": "CC BY 4.0"},
+            "resource_doi": "10.1038/s41597-026-00001-1", "resource_title": "A cricket genome",
             "files": [{"name": "Gt_protein.fa", "size": 9_000_000, "download_url": "u/p", "computed_md5": "p"},
                       {"name": "Gt_repeats.fa", "size": 30_000_000, "download_url": "u/r"},
                       {"name": "Gt_hap2.fa.gz", "size": 400_000_000, "download_url": "u/h2"},
@@ -124,6 +125,8 @@ def test_figshare_item_to_row():
     assert row["genome_url"] == "u/h1" and row["genome_md5"] == "g"       # hap1 over the larger hap2
     assert row["gff_url"] == "u/a" and row["protein_url"] == "u/p"
     assert row["insdc_mentions"] == ["GCA_000000001.1"] and row["license"] == "CC BY 4.0"
+    assert row["source_doi"] == "10.6084/m9.figshare.123.v2"               # the deposit's own DOI
+    assert row["doi"] == "10.1038/s41597-026-00001-1" and row["paper_title"] == "A cricket genome"
     assert figshare.record({**item, "files": item["files"][:2]}) is None   # no genome FASTA
 
 

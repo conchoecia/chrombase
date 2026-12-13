@@ -5,7 +5,9 @@ import re
 
 COLUMNS = [
     "catalog_id",          # SOURCE:identifier, unique across sources; also the accession the converter writes
-    "source", "source_id", "source_version", "landing_url", "title",
+    "source", "source_id", "source_version", "landing_url",
+    "source_doi",          # the deposit's own DOI (a figshare item), when it has one; doi is the paper's
+    "title",
     "organism_name", "source_taxid", "ncbi_taxid", "taxid_method", "lineage_metazoa",
     "assembly_name", "claimed_level", "level", "level_evidence", "chromosome_count", "karyotype",
     "total_length", "release_date",
