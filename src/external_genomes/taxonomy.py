@@ -54,6 +54,12 @@ class Taxonomy:
                 return t
         return taxid
 
+    def above_species(self, taxid):
+        """The rank of taxid when no species is at or above it in its lineage (a genus or family), else ''."""
+        if any(self.rank.get(t) == "species" for t in self.lineage(taxid)):
+            return ""
+        return self.rank.get(taxid) or "no rank"
+
     def resolve(self, name, source_taxid=None):
         """(taxid, method) for a name, or (None, reason)."""
         name = " ".join(str(name or "").replace("_", " ").split())
@@ -101,6 +107,9 @@ def annotate(rows, taxonomy):
             if taxid and best[0] is None:
                 best = (taxid, method)
         taxid, method = best
+        rank = taxonomy.above_species(taxid) if taxid else ""
+        if rank and method != "genus only":
+            method = f"{rank} only ({method})"       # e.g. a source taxid that names a genus
         row["ncbi_taxid"] = taxid or ""
         row["taxid_method"] = method
         row["lineage_metazoa"] = "" if taxid is None else str(taxonomy.is_metazoan(taxid))

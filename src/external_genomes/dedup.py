@@ -21,6 +21,7 @@ upgrades_ncbi, and the row is classed by species: it would add chromosome
 scale that NCBI does not have.
 """
 import csv
+import re
 from collections import defaultdict
 
 TOTAL_TOLERANCE = 0.0005      # 0.05% of the total length
@@ -28,7 +29,18 @@ LENGTH_TOLERANCE = 0.005      # 0.5% per chromosome; DNA Zoo layouts only approx
 CHROMOSOME_LEVELS = {"Chromosome", "Complete Genome"}
 MIN_GENOME_BP = 10_000_000
 RESULT_COLUMNS = ["dedup_class", "matched_ncbi", "match_evidence", "upgrades_ncbi", "ncbi_species_assemblies",
-                  "ncbi_species_chromosome_assemblies", "ncbi_species_best_level", "checks_possible", "other_source_matches"]
+                  "ncbi_species_chromosome_assemblies", "ncbi_species_best_level", "checks_possible", "other_source_matches", "selection"]
+
+# NCBI comes first: an external assembly is a candidate only where NCBI has nothing at chromosome level.
+SELECTION = {
+    "duplicate_declared": "use the NCBI copy",
+    "duplicate_lengths": "use the NCBI copy",
+    "probable_duplicate_length": "use the NCBI copy",
+    "older_version": "use the newer version",
+    "same_species_chromosome": "use NCBI: the species is chromosome-level there (this one only as a second assembly)",
+    "same_species_lower_level": "candidate: adds chromosome scale for a species NCBI has only below it",
+    "new_species": "candidate: species not in NCBI",
+}
 _LEVEL_ORDER = ["Complete Genome", "Chromosome", "Scaffold", "Contig"]
 
 
@@ -79,8 +91,19 @@ def check(rows, listing, taxonomy, chromosome_map=None, external_lengths=None):
             if value:
                 by_id.setdefault(value.split(".")[0] if key == "WGS project accession" else value, []).append(n)
 
+    newest = {}
+    for row in rows:                       # GWH lists some assemblies twice: GWHxxxx00000000 and GWHxxxx00000000.1
+        base, version = _version(row)
+        if base:
+            newest[base] = max(newest.get(base, -1), version)
+
     for row in rows:
         result = dict.fromkeys(RESULT_COLUMNS, "")
+        base, version = _version(row)
+        if base and version < newest[base]:
+            row.update(result, dedup_class="older_version",
+                       match_evidence=f"{base}.{newest[base]} is a newer version in this catalog")
+            continue
         taxid = _int(row.get("ncbi_taxid"))
         species = taxonomy.species_of(taxid) if taxid else None
         ncbi = by_species.get(species, []) if species else []
@@ -109,7 +132,7 @@ def check(rows, listing, taxonomy, chromosome_map=None, external_lengths=None):
         if not taxid:
             row["dedup_class"] = "no_ncbi_taxid"
             continue
-        if row.get("taxid_method") == "genus only":
+        if row.get("taxid_method", "").split(" (")[0].endswith(" only"):        # genus only, family only
             row["dedup_class"] = "genus_only"
         evidence, matched = [], []
 
@@ -191,7 +214,18 @@ def check(rows, listing, taxonomy, chromosome_map=None, external_lengths=None):
                     row["upgrades_ncbi"] = "; ".join(filter(None, [row["upgrades_ncbi"], f"{draft} ({n['Assembly Level']})"]))
 
     _cross_source(rows, taxonomy)
+    for row in rows:
+        row["selection"] = SELECTION.get(row["dedup_class"], "set aside")
     return rows
+
+
+def _version(row):
+    """(base accession, version) for a versioned source accession, else ("", 0). Unversioned counts as 0."""
+    if row.get("source") != "GWH":
+        return "", 0
+    accession = row.get("catalog_id", "").split(":", 1)[-1]        # source_id drops the version; catalog_id keeps it
+    match = re.fullmatch(r"(GWH[A-Z]{4}\d{8})(?:\.(\d+))?", accession)
+    return (match.group(1), int(match.group(2) or 0)) if match else ("", 0)
 
 
 def _cross_source(rows, taxonomy):

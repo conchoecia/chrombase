@@ -71,6 +71,8 @@ Only a chromosome-level NCBI assembly makes a row a duplicate. When a row matche
 
 Species are compared as NCBI's taxonomy names them, so a row is `new_species` when NCBI lists no assembly under that taxid. That can be a naming difference rather than a new animal. Read `match_evidence` before counting such a row as new.
 
+`selection` puts NCBI first. A duplicate or an older version is replaced by the NCBI copy or the newer version. For a species NCBI already has at chromosome level, NCBI's assembly is used, and the external one is kept only as a possible second assembly. Only species that NCBI has below chromosome level, or not at all, are candidates. A row whose taxid names only a genus is set aside (`genus_only`), even when the taxid comes from the source. GWH lists some assemblies both unversioned and as `.1`; only the newest version is checked (`older_version`).
+
 `other_source_matches` lists rows from another external source with the same species and total length, the same assembly shared twice.
 
 ## Conversion

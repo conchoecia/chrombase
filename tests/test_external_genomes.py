@@ -149,6 +149,8 @@ def test_taxonomy(taxdump):
     assert taxdump.resolve("Gryllus olderus") == (7001, "synonym")
     assert taxdump.resolve("Gryllus testus", "1000001703") == (7001, "scientific name")   # GWH-only taxid ignored
     assert taxdump.resolve("Gryllus unknownus") == (7000, "genus only")
+    rows = annotate([catalog.empty_row(organism_name="Gryllus", source_taxid="7000")], taxdump)
+    assert rows[0]["taxid_method"] == "genus only (source taxid)"           # a source taxid naming a genus
     assert taxdump.species_of(7003) == 7001 and not taxdump.is_metazoan(8001)
     rows = annotate([catalog.empty_row(organism_name="Plantago testus")], taxdump)
     assert rows[0]["lineage_metazoa"] == "False"
@@ -184,6 +186,8 @@ def test_dedup_tiers(taxdump):
         row("M", ncbi_taxid=7002, bioproject="PRJNA1"),                                # BioProject, other species
         row("N", ncbi_taxid=7002, total_length=1_000_100_000, source="DNA Zoo",       # draft filed under 7001
             derived_from="GCA_000000001.1"),
+        row("GWH:GWHAAAA00000000", ncbi_taxid=7002, source="GWH", source_id="GWHAAAA00000000"),   # superseded
+        row("GWH:GWHAAAA00000000.1", ncbi_taxid=7002, source="GWH", source_id="GWHAAAA00000000", source_version="1"),
     ]
     lengths = {"C": [401_000_000, 299_000_000, 199_500_000, 1_000]}
     dedup.check(rows, listing, taxdump, chromosome_map, lengths)
@@ -192,7 +196,8 @@ def test_dedup_tiers(taxdump):
                    "D": "same_species_chromosome", "E": "new_species", "F": "not_metazoan",
                    "G": "not_chromosome_level", "H": "same_species_chromosome", "I": "same_species_chromosome",
                    "J": "too_small", "K": "same_species_chromosome", "L": "duplicate_declared",
-                   "M": "new_species", "N": "probable_duplicate_length"}
+                   "M": "new_species", "N": "probable_duplicate_length", "GWH:GWHAAAA00000000": "older_version",
+                   "GWH:GWHAAAA00000000.1": "new_species"}
     checks = {r["catalog_id"]: r["checks_possible"] for r in rows}
     assert checks["A"] == "identifiers" and checks["D"] == "total length" and checks["M"] == "identifiers"
     assert checks["C"] == "chromosome lengths,total length"
