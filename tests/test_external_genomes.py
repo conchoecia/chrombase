@@ -384,3 +384,21 @@ def test_read_proteins_takes_gwh_transcript_tags(tmp_path):
     sequences, aliases = read_proteins(faa)
     assert sequences == {"GWHPTEST000001.1": "MKV"}
     assert aliases["g1.t1"] == aliases["GWHTTEST000001.1"] == "GWHPTEST000001.1"
+
+
+def test_figshare_inventory_row_identifiers_and_verdicts():
+    from external_genomes import figshare
+    item = {"id": 77, "version": 2, "doi": "10.6084/m9.figshare.77.v2", "title": "Chromosome-level genome assembly",
+            "description": "We assembled 12 chromosomes (BUSCO: doi:10.1093/bioinformatics/btv351).",
+            "url_public_html": "https://springernature.figshare.com/articles/dataset/x/77",
+            "references": ["https://doi.org/10.1038/s41597-025-00001-1"], "defined_type_name": "dataset",
+            "files": [{"name": "Hap1.genome.fa.masked", "size": 500_000_000, "download_url": "https://ndownloader.figshare.com/files/1"},
+                      {"name": "Hap1.gff3", "size": 30_000_000, "download_url": "https://ndownloader.figshare.com/files/2"}]}
+    row = figshare.inventory_row(77, item)
+    assert row["genome_assembly"] == "yes" and row["genome_file_urls"] == "https://ndownloader.figshare.com/files/1"
+    assert row["doi_url"] == "https://doi.org/10.6084/m9.figshare.77.v2" and row["portal"] == "springernature.figshare.com"
+    assert row["paper_doi"] == "10.1038/s41597-025-00001-1" and row["paper_doi_source"] == "reference link"
+    assert row["other_dois"] == "10.1093/bioinformatics/btv351"
+    assert figshare.inventory_row(78, None)["genome_assembly"] == "unknown"
+    empty = figshare.inventory_row(79, {"id": 79, "title": "Genome paper", "files": [], "is_metadata_record": True})
+    assert empty["genome_assembly"] == "no"

@@ -6,8 +6,11 @@ the tags and title for the species, and the file list for a genome FASTA, a
 GFF or GTF, and a protein FASTA. Every call from text is marked as such in
 level_evidence and notes so it can be checked.
 """
+import html
 import json
 import re
+import urllib.error
+from urllib.parse import quote
 
 from .catalog import CHROMOSOME_CLAIM, claimed_chromosome_count, empty_row, insdc_mentions, plain
 
@@ -19,7 +22,7 @@ QUERIES = [
     '"Hi-C" "genome assembly"', '"genome assembly" chromosome', '"reference genome" chromosome',
     '"pseudochromosome"', '"pseudo-chromosome"',
 ]
-_FASTA = re.compile(r"\.(?:fa|fasta|fna|fas|fsa|faa|seq)(?:\.gz|\.bgz|\.bz2|\.xz|\.zst)?$", re.I)
+_FASTA = re.compile(r"\.(?:fa|fasta|fna|fas|fsa|faa|seq)(?:\.(?:soft|hard)?masked)?(?:\.gz|\.bgz|\.bz2|\.xz|\.zst)?$", re.I)
 _ARCHIVE = re.compile(r"\.(?:zip|tar|tar\.gz|tgz|tar\.bz2|rar|7z)$", re.I)
 _GFF = re.compile(r"\.(?:gff3?|gtf)(?:\.gz|\.bz2|\.xz)?$", re.I)
 _NOT_GENOME = re.compile(r"prot|pep|cds|transcript|mrna|rna|repeat|\bte\b|telib|_lib|library|mito|\bmt\b|chloro|plastid"
@@ -53,6 +56,8 @@ def search(client, query, page_size=1000, max_pages=50, progress=None):
                 raise
             if progress:
                 progress(f"figshare search {query}: stopped at figshare's result window after {len(ids)} hits")
+            break
+        except LookupError:                  # offline: the page past the window was never cached
             break
         ids += [hit["id"] for hit in hits if _GENOMIC_WORDS.search(plain(hit.get("title", "")))]
         if len(hits) < page_size:
@@ -204,3 +209,156 @@ def catalog(client, queries=QUERIES, progress=None, sleep=None):
     if progress and private:
         progress(f"figshare: {len(private)} items refused as private: {[ids[i] for i in private][:20]}")
     return [r for r in rows if r]
+
+
+# ------------------------------------------------------------------ inventory
+
+INVENTORY_COLUMNS = [
+    "figshare_id", "version", "status", "item_type", "portal", "group_id", "title", "published",
+    "doi", "doi_url", "landing_url", "paper_doi", "paper_doi_source", "paper_doi_url", "paper_title", "paper_title_source",
+    "other_dois", "reference_links", "license", "file_count", "total_bytes", "largest_file", "largest_bytes",
+    "genome_fasta_files", "archive_files", "annotation_files", "protein_files", "other_sequence_files",
+    "link_only_files", "chromosome_claim", "chromosome_count_claim", "species_candidates", "insdc_mentions",
+    "genome_assembly", "genome_assembly_reason", "genome_file_urls",
+]
+
+_DOI = re.compile(r"\b(10\.\d{4,9}/[^\s\"'<>,;]+[^\s\"'<>,;.)\]])")
+FIGSHARE_DOI = "10.6084/"
+
+
+def paper_dois(item):
+    """DOIs the record names besides its own: the linked paper first, then reference links, then the description."""
+    found = []
+    sources = [item.get("resource_doi") or ""] + [r for r in (item.get("references") or []) if isinstance(r, str)] \
+        + [html.unescape(item.get("description") or "")]
+    for text in sources:
+        for doi in _DOI.findall(text):
+            doi = doi.lower()
+            if not doi.startswith(FIGSHARE_DOI) and doi not in found:
+                found.append(doi)
+    return found
+
+
+def _names(files, limit=8):
+    shown = [f"{f.get('name', '')} ({int(f.get('size') or 0):,} B)" for f in files[:limit]]
+    return "; ".join(shown + ([f"... {len(files) - limit} more"] if len(files) > limit else []))
+
+
+def _verdict(item, genomes, archives, other_sequences, link_only, text):
+    """yes / possible / no, by file names and sizes alone, with the reason."""
+    files = item.get("files") or []
+    if item.get("is_metadata_record") or (not files and item.get("has_linked_file") is not True):
+        return "no", "no files deposited (metadata record or empty item)"
+    if genomes and _GENOMIC_WORDS.search(text):
+        return "yes", f"FASTA of at least {MIN_GENOME_BYTES // 1_000_000} MB not named as proteins, transcripts, " \
+                      "organelles or repeats"
+    if archives:
+        return "possible", "a large archive, which may hold a genome FASTA"
+    if link_only:
+        return "possible", "files are links to another host"
+    if genomes:
+        return "possible", "a large FASTA, but the title and description never mention a genome or assembly"
+    if other_sequences:
+        return "no", "sequence files only below the size of a genome, or named as proteins, transcripts or similar"
+    return "no", "no sequence files"
+
+
+def inventory_row(item_id, item):
+    """One inventory row for a figshare item; item is None when it could not be read."""
+    row = dict.fromkeys(INVENTORY_COLUMNS, "")
+    row["figshare_id"] = str(item_id)
+    if item is None:
+        row.update(status="not read", genome_assembly="unknown",
+                   genome_assembly_reason="item not read (private, withdrawn or not fetched yet)")
+        return row
+    files = item.get("files") or []
+    genomes, archives, gffs, proteins = classify_files(files)
+    chosen = {id(f) for f in genomes + archives + gffs + proteins}
+    other_sequences = [f for f in files if id(f) not in chosen and _FASTA.search(f.get("name", ""))]
+    link_only = [f for f in files if f.get("is_link_only")]
+    text = plain(item.get("title", "")) + " " + plain(item.get("description", ""))
+    claim = CHROMOSOME_CLAIM.search(text)
+    largest = max(files, key=lambda f: int(f.get("size") or 0)) if files else {}
+    host = re.match(r"https?://([^/]+)/", item.get("url_public_html") or "")
+    verdict, reason = _verdict(item, genomes, archives, other_sequences, link_only, text)
+    dois = paper_dois(item)
+    row.update(
+        version=str(item.get("version") or ""), status="read", item_type=item.get("defined_type_name", ""),
+        portal=host.group(1) if host else "", group_id=str(item.get("group_id") or ""),
+        title=plain(item.get("title", "")), published=(item.get("published_date") or "")[:10],
+        doi=item.get("doi", ""), doi_url=f"https://doi.org/{item['doi']}" if item.get("doi") else "",
+        paper_doi=dois[0] if dois else "", paper_doi_source=_doi_source(item, dois[0]) if dois else "",
+        paper_doi_url=f"https://doi.org/{dois[0]}" if dois else "",
+        paper_title=item.get("resource_title") or "",
+        paper_title_source="figshare" if item.get("resource_title") else "",
+        other_dois="; ".join(dois[1:6]),
+        reference_links="; ".join(r for r in (item.get("references") or [])[:6] if isinstance(r, str)),
+        license=(item.get("license") or {}).get("name", ""), file_count=len(files),
+        total_bytes=sum(int(f.get("size") or 0) for f in files),
+        largest_file=largest.get("name", ""), largest_bytes=largest.get("size", ""),
+        genome_fasta_files=_names(genomes), archive_files=_names(archives), annotation_files=_names(gffs),
+        protein_files=_names(proteins), other_sequence_files=_names(other_sequences),
+        link_only_files=_names(link_only), chromosome_claim=claim.group(0) if claim else "",
+        chromosome_count_claim=claimed_chromosome_count(text) or "",
+        species_candidates="; ".join(species_candidates(item)[:5]),
+        insdc_mentions=insdc_mentions(text, " ".join(r for r in (item.get("references") or []) if isinstance(r, str))),
+        genome_assembly=verdict, genome_assembly_reason=reason,
+        genome_file_urls="; ".join(f.get("download_url", "") for f in (genomes or archives)[:4]),
+        landing_url=item.get("url_public_html") or "",
+    )
+    return row
+
+
+def _doi_source(item, doi):
+    """Where the record names the DOI. One named only in the description may be a cited method, not the paper."""
+    if doi == (item.get("resource_doi") or "").lower():
+        return "figshare paper link"
+    if any(doi in r.lower() for r in (item.get("references") or []) if isinstance(r, str)):
+        return "reference link"
+    return "description (check: may be a cited method)"
+
+
+def crossref_titles(rows, client, progress=None):
+    """Fill paper_title from Crossref where figshare gives a paper DOI but no title."""
+    todo = [r for r in rows if r["paper_doi"] and not r["paper_title"]]
+    for i, row in enumerate(todo, 1):
+        try:
+            answer = client.get_json("https://api.crossref.org/works/" + quote(row["paper_doi"], safe="/"),
+                                     allow_missing=True)
+        except LookupError:
+            continue                                         # offline and not cached
+        except urllib.error.HTTPError as error:
+            if error.code != 400:                            # 400: not a well-formed DOI
+                raise
+            answer = None
+        titles = ((answer or {}).get("message") or {}).get("title") or []
+        if titles:
+            row["paper_title"] = plain(titles[0])
+            row["paper_title_source"] = "Crossref"
+        else:
+            row["paper_title_source"] = "DOI not found in Crossref"
+        if progress and i % 200 == 0:
+            progress(f"Crossref {i}/{len(todo)}")
+    return rows
+
+
+def inventory(client, queries=QUERIES, progress=None):
+    """One row for every item the searches found, whether or not it shares a genome.
+
+    Reads from the cache a catalog run filled; with an offline client, items not
+    fetched yet are listed as "not read".
+    """
+    ids = []
+    for query in queries:
+        seen = set(ids)
+        ids += [i for i in dict.fromkeys(search(client, query)) if i not in seen]
+    rows = []
+    for item_id in ids:
+        try:
+            item = client.get_json(f"{API}/articles/{item_id}", allow_missing=True)
+        except LookupError:                                   # offline and not cached
+            item = None
+        rows.append(inventory_row(item_id, item))
+    if progress:
+        progress(f"figshare inventory: {len(rows)} items")
+    return rows

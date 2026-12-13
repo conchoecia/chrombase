@@ -5,6 +5,7 @@
   taxonomy  add NCBI taxids to catalog TSVs and merge them
   lengths   read DNA Zoo layout files for chromosome lengths (no FASTA download)
   dedup     check the merged catalog against the NCBI listing and chromosome map
+  figshare-inventory  every figshare item the searches found, with a rule-based call on whether it shares a genome
   fetch     download one row's genome, GFF and protein FASTA, checking MD5 sums where the source has them
   convert   turn downloaded files into the files the Chrombase build writes for an NCBI assembly
 
@@ -98,6 +99,25 @@ def cmd_dedup(args):
         print(f"{source}\t{cls}\t{n}")
 
 
+def cmd_figshare_inventory(args):
+    from external_genomes import figshare
+    import csv
+    client = Client(args.cache, min_interval=args.interval, offline=args.offline)
+    rows = figshare.inventory(client, progress=_progress)
+    if args.crossref_cache:
+        figshare.crossref_titles(rows, Client(args.crossref_cache, min_interval=0.2),
+                                 progress=_progress)
+    with open(args.out, "w", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=figshare.INVENTORY_COLUMNS, delimiter="\t", lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(rows)
+    counts = {}
+    for row in rows:
+        counts[row["genome_assembly"]] = counts.get(row["genome_assembly"], 0) + 1
+    for verdict, n in sorted(counts.items()):
+        print(f"{verdict}\t{n}")
+
+
 def cmd_fetch(args):
     from external_genomes import fetch
     rows = [r for r in cat.read(args.catalog) if r["catalog_id"] == args.id]
@@ -145,6 +165,13 @@ def main(argv=None):
     p.add_argument("--lengths", action="append", help="catalog_id<TAB>comma-separated chromosome lengths")
     p.add_argument("--out", required=True)
     p.set_defaults(func=cmd_dedup)
+    p = sub.add_parser("figshare-inventory", help="every figshare item found, and whether it shares a genome assembly")
+    p.add_argument("--cache", required=True)
+    p.add_argument("--out", required=True)
+    p.add_argument("--interval", type=float, default=2.0)
+    p.add_argument("--offline", action="store_true", help="use only cached answers; list unfetched items as not read")
+    p.add_argument("--crossref-cache", help="look up paper titles in Crossref, caching answers here")
+    p.set_defaults(func=cmd_figshare_inventory)
     p = sub.add_parser("fetch")
     p.add_argument("--catalog", required=True)
     p.add_argument("--id", required=True, help="catalog_id of the row to download")
