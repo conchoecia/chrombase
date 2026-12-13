@@ -284,12 +284,15 @@ rule screen_nuclear_molecules:
         groups = config["tool"] + "/output/{taxid}_{datetime}_coverage_by_role.tsv",
         chromosome_map = config["tool"] + "/output/{taxid}_{datetime}_chromosome_map.tsv"
     params:
-        datasets = os.path.join(bin_path, "datasets")
+        datasets = os.path.join(bin_path, "datasets"),
+        # An accession.version's sequence report does not change, so later
+        # scrapes and retries fetch only the assemblies missing from here.
+        cache = config.get("nuclear_screen_cache", config["tool"] + "/nuclear_screen_cache")
     retries: 3
     resources:
         runtime = int(config.get("nuclear_screen_minutes", 1440))
     shell:
-        "python {input.screen:q} {input.intake:q} {output.status:q} {output.coverage:q} {output.groups:q} {output.chromosome_map:q} --datasets {params.datasets:q}"
+        "python {input.screen:q} {input.intake:q} {output.status:q} {output.coverage:q} {output.groups:q} {output.chromosome_map:q} --datasets {params.datasets:q} --cache {params.cache:q}"
 
 rule get_representative_genomes:
     """
@@ -328,7 +331,15 @@ rule get_representative_genomes:
 
         # make a new column called Lineage. Get the NCBI Taxa lineage from ete4 NCBITaxa
         ncbi = NCBITaxa()
-        taxid_dict = {taxid: ";".join([str(x) for x in ncbi.get_lineage(taxid)]) for taxid in list(df["Organism Taxonomic ID"].unique())}
+        taxid_dict = {}
+        for taxid in df["Organism Taxonomic ID"].unique():
+            # An assembly record can keep a taxid that NCBI Taxonomy has since deleted
+            # (delnodes.dmp, e.g. 2986568 for GCA_062109956.1). Leave its lineage empty.
+            try:
+                taxid_dict[taxid] = ";".join(str(x) for x in ncbi.get_lineage(taxid))
+            except ValueError:
+                print(f"WARNING: taxid {taxid} is not in the local NCBI Taxonomy; its lineage is left empty.",
+                      file=sys.stderr)
         df["Lineage"] = df["Organism Taxonomic ID"].map(taxid_dict)
 
         # save the dataframe to the output
@@ -401,10 +412,12 @@ checkpoint split_into_annotated_and_unannotated_and_chr_nonchr:
 
 policy_root = Path(dependencies_path, "genbargo")
 policy_pin = Path(snakefile_path, "data/genbargo-revision.txt")
-policy_files = [str(policy_root / name) for name in (
-    "filter_assemblies.py", "genbargo/embargo.py", "genbargo/publications.py", "genbargo/report.py",
-    "assembly_specifications/publications_cache.tsv",
-    "assembly_specifications/Sanger_25_genomes.tsv")]
+# Genbargo reads its policy code and every bundled evidence table (journal and preprint
+#  approvals, study and initiative policies) by default. Track all of them so that a change
+#  to any decision input reruns the filter and is recorded in the provenance.
+policy_files = sorted({str(policy_root / "filter_assemblies.py")}
+                      | {str(p) for p in policy_root.glob("genbargo/*.py")}
+                      | {str(p) for p in policy_root.glob("assembly_specifications/*") if p.is_file()})
 
 rule filter_embargoed_genomes:
     """
@@ -426,6 +439,7 @@ rule filter_embargoed_genomes:
         unannot = config["tool"] + "/output/unannotated_genomes_chr_{datetime}.tsv",
         pin = str(policy_pin),
         policies = policy_files,
+        clearing = os.path.join(src_path, "unknown_policy.py"),
         publications = config.get("embargo_publications") or str(policy_root / "assembly_specifications/publications_manual.tsv")
     output:
         provenance = config["tool"] + "/output/embargo_filtered/policy_{datetime}.json",
@@ -440,7 +454,10 @@ rule filter_embargoed_genomes:
     threads: 1
     params:
         actual_revision = lambda wc: revision(policy_root),
-        evaluation_date = lambda wc: str(config.get("embargo_as_of") or datetime.strptime(wc.datetime[:8], "%Y%m%d").date())
+        evaluation_date = lambda wc: str(config.get("embargo_as_of") or datetime.strptime(wc.datetime[:8], "%Y%m%d").date()),
+        # Genbargo holds an assembly for review when no public-use policy matches it.
+        # Chrombase treats such an assembly as public unless this is set to False.
+        clear_unknown = bool(config.get("clear_no_matching_policy", True))
     resources:
         time    = 5, # 5 minutes
         runtime = 5,
@@ -455,18 +472,31 @@ rule filter_embargoed_genomes:
         if Path(input.pin).read_text().strip() != params.actual_revision:
             raise ValueError("Genbargo revision differs from the pin. Run make update-genbargo.")
         outdir = Path(output.provenance).parent
+        cleared_unknown = {}
         with tempfile.TemporaryDirectory(dir=outdir) as tmp:
             for route, source in (("annotated", input.annotat), ("unannotated", input.unannot)):
                 prefix = route + "_chr"
                 subprocess.run([sys.executable, str(policy_root / "filter_assemblies.py"), "-t", source,
                                 "-c", "--no-dashboard", "--as-of", day.isoformat(),
                                 "--publications-manual", input.publications, "-p", prefix, "-d", tmp], check=True)
-                for item in ("all", "embargoed", "notembargoed", "report"):
-                    ext = "txt" if item == "report" else "tsv"
-                    src = Path(tmp, f"{prefix}_{item}_{day:%Y%m%d}.{ext}")
-                    shutil.move(src, outdir / f"{prefix}_{item}_{wildcards.datetime}.{ext}")
+                found = {item: Path(tmp, f"{prefix}_{item}_{day:%Y%m%d}.{'txt' if item == 'report' else 'tsv'}")
+                         for item in ("all", "embargoed", "notembargoed", "report")}
+                if params.clear_unknown:
+                    from unknown_policy import clear_unknown
+                    tables = [pd.read_csv(found[item], sep="\t", low_memory=False)
+                              for item in ("all", "embargoed", "notembargoed")]
+                    *tables, moved = clear_unknown(*tables)
+                    for item, table in zip(("all", "embargoed", "notembargoed"), tables):
+                        table.to_csv(found[item], sep="\t", index=False)
+                    cleared_unknown[route] = len(moved)
+                    with found["report"].open("a") as report:
+                        report.write(f"\nChrombase cleared {len(moved)} assemblies held only because no "
+                                     "public-use policy matches them (EmbargoBasis no_matching_policy).\n")
+                for item, src in found.items():
+                    shutil.move(src, outdir / f"{prefix}_{item}_{wildcards.datetime}{src.suffix}")
             provenance = dict(scrape_date=wildcards.datetime, embargo_as_of=day.isoformat(),
                               genbargo_revision=params.actual_revision, conservative=True,
+                              clear_no_matching_policy=params.clear_unknown, cleared_no_matching_policy=cleared_unknown,
                               policies={str(Path(p).relative_to(policy_root)): digest(p) for p in input.policies},
                               reviewed_publications=entry(input.publications, outdir),
                               candidates={key: entry(p, outdir) for key, p in

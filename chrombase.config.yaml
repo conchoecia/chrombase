@@ -44,6 +44,21 @@ taxids:
   # - 2697495 # spiralia
   # - 6447    # mollusc
 
+# The nuclear screen keeps each assembly's result here: the records to
+#  download and the bases in each disposition. An accession.version does
+#  not change, so a later scrape, or a retry after a failure, fetches only
+#  the assemblies missing from this directory. Results are filed under a
+#  fingerprint of the selection rule; after a rule change, the screen starts
+#  a new folder and the old one can be deleted. Point several scrape
+#  directories at one path to share it.
+# nuclear_screen_cache: "odp_ncbi_genome_scraper/nuclear_screen_cache"
+
+# Genbargo holds an assembly for review when no public-use policy matches it
+#  (EmbargoBasis no_matching_policy). Chrombase treats such an assembly as
+#  public. Assemblies held for any other reason, such as a notice in the
+#  record or affiliate terms, stay held. Set to False to hold them too.
+# clear_no_matching_policy: True
+
 # This is the email address associated with your NCBI account.
 email: "your_email@example.com"
 

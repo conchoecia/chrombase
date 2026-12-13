@@ -86,3 +86,17 @@ def test_unsplit_id_and_agp_alias_preserve_coordinates():
     layout = placements(parts, io.StringIO(agp), "one")
     assert to_chromosome(layout["NC_000111.1"], 0, 500) == (0, 500)
     assert to_records(layout, 1, 4) == [("NC_000111.1", 1, 4, "+")]
+
+
+def test_unplaced_scaffolds_without_reported_length():
+    # NCBI omits "length" for the unplaced scaffolds of some assemblies (GCA_000233375.4).
+    unplaced = record("Un", None, role="unplaced-scaffold")
+    del unplaced["length"]
+    unplaced["refseq_accession"] = "NW_1.1"
+    summary, groups, parts = inventory("GCF_019279795.1", [record("1", 100), unplaced], 100)
+    assert summary["retained_bp"] == 100 and summary["excluded_bp"] == 0 and len(parts) == 1
+    assert any(g["disposition"].endswith("length not reported") for g in groups)
+    chromosome = record("2", None)
+    del chromosome["length"]
+    with pytest.raises(ValueError, match="No reported length"):
+        inventory("GCF_019279795.1", [chromosome], 100)

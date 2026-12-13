@@ -527,7 +527,11 @@ def download_chr_scale_genome(chr_df, datasetsEx, out_fasta_gz, threads=1):
 def _write_chromosome_gzip(package, accession, chr_df, staged, threads):
     aliases, lengths = _scaffold_lookup(chr_df)
     prefix = f"ncbi_dataset/data/{accession}/"
-    members = [n for n in package.namelist() if n.startswith(prefix) and n.endswith("_genomic.fna")]
+    # Some NCBI packages also carry cds_from_genomic and rna_from_genomic FASTAs
+    # even when only the genome was requested; those are not the assembly.
+    transcripts = ("_cds_from_genomic.fna", "_rna_from_genomic.fna")
+    members = [n for n in package.namelist() if n.startswith(prefix) and n.endswith("_genomic.fna")
+               and not n.endswith(transcripts)]
     if len(members) != 1:
         raise ValueError(f"Expected one genomic FASTA for {accession}, found {members}")
     digest = hashlib.md5()
