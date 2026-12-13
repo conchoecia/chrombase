@@ -2,9 +2,11 @@ source	entry_url
 AGDR	https://data.agdr.org.nz/
 ANISEED	https://www.aniseed.fr
 ATLASea	https://portal.atlasea.fr/home/
+Adelaide Figshare	https://doi.org/10.25909/23557194.v1
 African BioGenome Project	https://africanbiogenome.org
 Ag Data Commons	https://agdatacommons.nal.usda.gov/
 Ag100Pest	https://agdatacommons.nal.usda.gov/articles/dataset/USDA_Agricultural_Research_Service_s_Ag100Pest_Initiative/25085630
+Aphidinae comparative genomics resource	https://zenodo.org/records/5908005
 Aquatic Symbiosis Genomics	https://www.aquaticsymbiosisgenomics.org
 Auburn AUrora	https://aurora.auburn.edu/
 Australasian Genomes / Threatened Species Initiative	https://registry.opendata.aws/australasian-genomics/
@@ -21,6 +23,8 @@ CSIRO Data Access Portal	https://data.csiro.au/
 CUHK	https://researchdata.cuhk.edu.hk/
 CaltechDATA	https://data.caltech.edu/
 Cambridge Apollo	https://www.repository.cam.ac.uk/
+CephRes	https://www.cephalopodresearch.org/ceph_gdatab/
+CoralDB	https://www.coraldb.net/page/download/genomeDownload
 CyVerse Data Commons	https://dc.cyverse.org
 DDBJ-adjacent Japanese portals	https://plantgarden.jp
 DNA Zoo	https://www.dnazoo.org/assemblies
@@ -30,6 +34,7 @@ Digital CSIC	https://digital.csic.es/
 Dryad	https://datadryad.org
 Earth BioGenome Project affiliates	https://www.earthbiogenome.org
 Eawag	https://opendata.eawag.ch/
+EchinoDB	https://echinodb.uncc.edu/
 Echinobase	https://www.echinobase.org
 Edmond	https://edmond.mpg.de/
 Ensembl	https://www.ensembl.org
@@ -46,6 +51,7 @@ Hymenoptera Genome Database	https://hymenoptera.elsiklab.missouri.edu
 IBDC / INDA	https://ibdc.dbtindia.gov.in/inda/home
 InsectBase 2.0	http://v2.insect-genome.com
 JGI	https://data.jgi.doe.gov/
+KAIKObase	https://kaikobase.dna.naro.go.jp/KAIKObase_download.html
 KoNA / KOBIC	https://www.kobic.re.kr/kona/
 LepBase	https://lepbase.org
 Mendeley Data	https://data.mendeley.com
@@ -54,15 +60,18 @@ NABIC	https://nabic.rda.go.kr
 NGDC Database Commons	https://ngdc.cncb.ac.cn/databasecommons/
 NGDC GenBase	https://ngdc.cncb.ac.cn/genbase/
 NGDC OMIX	https://ngdc.cncb.ac.cn/omix
+NHGRI HydraAEP	https://research.nhgri.nih.gov/HydraAEP/
 National Genomic Information Database	https://link.springer.com/article/10.1134/S2635167623700209
 OIST Marine Genomics Unit genome portal	https://marinegenomics.oist.jp
 OSF	https://osf.io
 Ocean Genomes	https://www.ncbi.nlm.nih.gov/pmc/articles/PMC12488967/
 PlanMine	https://planmine.mpinat.mpg.de
+Planosphere	https://planosphere.stowers.org/chromosome
 Ruminant Genome Database	http://animal.nwsuaf.edu.cn/RGD
 SIMRbase	https://simrbase.stowers.org
 SciLifeLab Data Repository	https://figshare.scilifelab.se/
 Science Data Bank	https://www.scidb.cn/en
+Squalomix	https://squalomix.github.io/selected-species/
 Stowers bat genome browsers	https://genomes.stowers.org/bats/data
 Synapse	https://www.synapse.org
 UCSC GenArk	https://hgdownload.soe.ucsc.edu/hubs/

@@ -1,6 +1,7 @@
 """Offline checks for the public source survey. Never follow a file link."""
 
 import csv
+import runpy
 from pathlib import Path
 import re
 import sys
@@ -36,12 +37,12 @@ def test_survey_catalogs_keep_assemblies_separate():
     files = catalog.read(SURVEY / "assembly_files.tsv")
     portals = catalog.read(SURVEY / "portal_records.tsv")
     ids = set()
-    for row in files + portals:
+    for row in files + portals + catalog.read(SURVEY / "coraldb.tsv"):
         assert row["catalog_id"].startswith(row["source"] + ":")
         assert row["catalog_id"] not in ids
         ids.add(row["catalog_id"])
         assert row["organism_name"]
-        if row["total_length"]:
+        if row.get("total_length"):
             assert int(row["total_length"]) > 0
 
     for row in files:
@@ -68,7 +69,7 @@ def test_survey_catalogs_keep_assemblies_separate():
 
 def test_survey_guide_tracks_the_tables():
     guide = (SURVEY / "README.md").read_text(encoding="utf-8")
-    for name in ("assembly_files", "portal_records", "deposit_leads", "sources"):
+    for name in ("assembly_files", "portal_records", "coraldb", "deposit_leads", "sources"):
         path = SURVEY / f"{name}.tsv"
         with path.open(encoding="utf-8", newline="") as handle:
             records = list(csv.DictReader(handle, delimiter="\t"))
@@ -81,3 +82,25 @@ def test_survey_guide_tracks_the_tables():
                     assert f"[{label}]({row['landing_url']})" in guide
                 if row["source"] == "SIMRbase":
                     assert f"`{row['genome_file']}`" in guide
+
+
+def test_coraldb_keeps_host_releases_and_matches_annotations():
+    records = runpy.run_path(str(SURVEY / "coraldb.py"))["records"]
+
+    def folder(name, *children):
+        return {"name": name, "directory": True, "children": list(children)}
+
+    def file(version, name):
+        return {"name": name, "path": f"example_{version}/{name}", "size": 123, "source": "coral"}
+
+    v1 = folder("V1", file(1, "a.genomic.fa"), file(1, "a.gff3"), file(1, "a.cds.fa"))
+    v2 = folder("V2", file(2, "a_genome_v2_soft.fa"), file(2, "a_v2_pep.fa"))
+    genus = folder("Example", folder("Example_species", v1, v2), folder("All_species_UCE"))
+    hosts = folder("Coral Genome", folder("Family", genus))
+    tree = [folder("Symbiodiniaceae Genome"), hosts]
+    first, second = records(tree)
+    assert first["catalog_id"] != second["catalog_id"]
+    assert first["genome_url"].endswith("example_1%2Fa.genomic.fa")
+    assert first["gff_url"].endswith("example_1%2Fa.gff3")
+    assert second["genome_file"] == "a_genome_v2_soft.fa"
+    assert not second["gff_url"]

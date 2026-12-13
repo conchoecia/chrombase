@@ -7,10 +7,11 @@ populations, haplotypes, release versions or copies in different archives.
 
 | Table | Rows | What one row represents |
 |---|---:|---|
-| [assembly_files.tsv](assembly_files.tsv) | 56 | One named genome file with a repository checksum |
-| [portal_records.tsv](portal_records.tsv) | 3,047 | An assembly, browser entry or historical species lead from nine portals |
-| [deposit_leads.tsv](deposit_leads.tsv) | 33 | A species mentioned in a deposit requiring file or access checks |
-| [sources.tsv](sources.tsv) | 76 | A starting URL for a repository, program, portal or discovery service |
+| [assembly_files.tsv](assembly_files.tsv) | 68 | One genome file or single-species archive with a repository checksum |
+| [portal_records.tsv](portal_records.tsv) | 3,062 | An assembly, browser entry or historical species lead from 14 portals |
+| [coraldb.tsv](coraldb.tsv) | 88 | One host genome file from the CoralDB index |
+| [deposit_leads.tsv](deposit_leads.tsv) | 44 | A species mentioned in a deposit requiring file or access checks |
+| [sources.tsv](sources.tsv) | 85 | A starting URL for a repository, program, portal or discovery service |
 
 **No genome sequences were downloaded.** File names, sizes and checksums come
 from public metadata. A link can require sign-in or access approval. Verify the
@@ -55,6 +56,31 @@ before selecting anything for a build. Each deposit retains its own terms.
   Follow the [access process](https://www.genomics-aotearoa.org.nz/data)
   and any kaitiaki conditions. The [CSIRO great desert skink record](https://doi.org/10.25919/jqsd-9888)
   has an Indigenous data governance statement. Keep both sources under manual review.
+
+### Deposits found by searching descriptions
+
+- [Dryad's marine ragworm dataset](https://doi.org/10.5061/dryad.w9ghx3g4z)
+  pairs a full *Hediste diversicolor* assembly with a GTF and a masked
+  submission copy with a GFF. Count the two files as one build. Check the
+  submission status using the identifiers in the deposit. The SAMN identifier
+  is a BioSample.
+- [Oryzias celebensis](https://doi.org/10.5061/dryad.280gb5mwf) has a
+  linkage map with 18 groups. The [akame](https://doi.org/10.5061/dryad.m37pvmdb6)
+  and [two annual killifishes](https://doi.org/10.5061/dryad.6djh9w19n)
+  used other species to order scaffolds. Flag these for reference bias in
+  comparative studies. The [dung beetle dataset](https://doi.org/10.5061/dryad.wdbrv15t8)
+  lists three assemblies and their annotations. Check both file-list pages.
+- [Two Drosophila assemblies](https://doi.org/10.5281/zenodo.10635471)
+  have separate archives for all regions and the chromosome subset. Only
+  the all-region archives appear in the table. The archive contents were
+  not inspected. The [Aphis spiraecola deposit](https://doi.org/10.5281/zenodo.25029716)
+  supplies a genome and a gene annotation under the label `y1`.
+- The [Aphidinae collection](https://doi.org/10.5281/zenodo.5908005)
+  identifies eight chromosome-scale assemblies in its sampling spreadsheet.
+  Compare the versions with BIPAA. The [Adelaide sea snake deposit](https://doi.org/10.25909/23557194.v1)
+  also groups species in one archive. The [paper](https://doi.org/10.1186/s12915-023-01772-2)
+  reports three chromosome-scale assemblies. Check the WGS links and the
+  contents of the shared archive before selecting a species.
 
 ### Two examples of duplicate evidence
 
@@ -184,6 +210,58 @@ check the sea lamprey project's embargo before reuse.
 - [Petromyzon marinus, gPmar100](https://genomes.stowers.org/analysis/46) lists `gPmar100.fa`
 - [Scolanthus callimorphus, Scal100](https://genomes.stowers.org/wormanemone) lists `Scal100.fasta`
 
+## CoralDB
+
+The [CoralDB downloads page](https://www.coraldb.net/page/download/genomeDownload)
+uses a public [JSON file index](https://www.coraldb.net/downloadData/getGenomeDownloadTree).
+The host branch lists 88 genome files for 79 species labels. Nine species have
+two versions and 87 files have a GFF3 in the same folder. The label
+*Coelastrea aspera* uses the filename prefix `Goniastrea_aspera`. Check this
+alias and verify the original assembly, level and reuse terms before use.
+Check for overlapping species in other collections, including GigaDB's
+[Pocillopora acuta](https://doi.org/10.5524/102269) and
+[Porites compressa](https://doi.org/10.5524/102271). Species names alone
+cannot establish file identity. The [database paper](https://doi.org/10.1093/nar/gkag1210)
+covers other data types and organisms too.
+
+Save just the JSON file index locally. Set `INDEX` to its path and run from
+the repository root to regenerate the table offline.
+
+```sh
+python3 validation/genome_sources/coraldb.py "$INDEX" > coraldb-review.tsv
+diff -u validation/genome_sources/coraldb.tsv coraldb-review.tsv
+```
+
+The converter retains separate version folders, excludes the symbiont branch
+and skips the pooled `All_species_UCE` marker set. It builds links using the
+download page's path parameter. File sizes are bytes. The index provides no
+assembly levels or checksums. The [separate coral gene model collection](https://doi.org/10.5281/zenodo.20721096)
+describes annotations for ASG genomes. Archive names alone cannot establish
+independent assemblies.
+
+## Other specialist portals
+
+- [Planosphere](https://planosphere.stowers.org/analysis/35) identifies
+  `smed_chr_ref_v1` as a chromosome-scale S2 assembly. The retired
+  [SmedGD collection](https://planosphere.stowers.org/smedgd) names three
+  older releases. These indexed descriptions complement the SIMRbase links.
+  Live file access and permissions still need checking.
+- [EchinoDB](https://echinodb.uncc.edu/) announced closure for 16 December
+  2026. Its [EchinoidDB section](https://echinodb.uncc.edu/SUrchinApp/)
+  uses a [green sea urchin assembly](https://pmc.ncbi.nlm.nih.gov/articles/PMC9590158/).
+  Check Echinobase's [Lvar3.0 directory](https://download.echinobase.org/echinobase/Genomics/Lvar3.0/)
+  for a versioned alternative. The two sites are distinct.
+- [NHGRI HydraAEP](https://research.nhgri.nih.gov/HydraAEP/) describes a
+  chromosome-scale *Hydra vulgaris* AEP assembly and an *H. oligactis* draft.
+  Verify project versions and data terms. No individual file was checked.
+- [KAIKObase](https://kaikobase.dna.naro.go.jp/KAIKObase_download.html)
+  lists silkworm genomes and GFF3s for two strains. Use the corrected
+  Nichi01 file and check release-specific terms.
+- [Squalomix](https://squalomix.github.io/selected-species/) provides six
+  versioned INSDC links for three shark species. Follow the accessions for
+  assembly metadata. [CephRes](https://www.cephalopodresearch.org/ceph_gdatab/)
+  is a genome browser lead. Whole-genome file access remains unverified.
+
 ## Discovery and local comparison
 
 The [DataCite API](https://api.datacite.org/dois) can locate records across
@@ -194,8 +272,9 @@ starting query in `query`.
 titles.title:(genome AND (assembly OR assemblies OR chromosome* OR telomere OR T2T OR haplotype OR assembled OR HiC))
 ```
 
-Also search descriptions for chromosome-scale wording and try repository
-prefixes such as `10.57748` for AGDR. Check the title, subjects and description
+Search descriptions independently of the title to find releases in studies of
+other topics. For example, use `descriptions.description:("chromosome-level" OR "chromosome-scale" OR "pseudochromosomes")`.
+Try repository prefixes such as `10.57748` for AGDR. Check the title, subjects and description
 against the NCBI taxonomy. A taxon mentioned in the abstract may be a comparison
 species. Collapse concept DOIs and versions, then inspect each file list.
 For Dataverse deployments, follow `/api/datasets/:persistentId/?persistentId=doi:…`
@@ -203,7 +282,7 @@ and inspect `data.latestVersion.files`. For Dryad, follow the dataset's version
 link and page through its file list. For Zenodo, check the version-specific
 record. The tables cover selected deposits. Other records may exist.
 
-Two tables can go through the existing Chrombase commands. Set `TAXDUMP`
+Three tables can go through the existing Chrombase commands. Set `TAXDUMP`
 and `NCBI_LISTING` to the local taxonomy directory and assembly TSV.
 Run from the repository root. This reads metadata only.
 
@@ -211,7 +290,7 @@ Run from the repository root. This reads metadata only.
 survey=validation/genome_sources
 out=$(mktemp -d)
 python3 scripts/external_genomes.py taxonomy --taxdump "$TAXDUMP" \
-    --out "$out/taxonomy.tsv" "$survey/assembly_files.tsv" "$survey/portal_records.tsv"
+    --out "$out/taxonomy.tsv" "$survey/assembly_files.tsv" "$survey/portal_records.tsv" "$survey/coraldb.tsv"
 python3 scripts/external_genomes.py dedup --taxdump "$TAXDUMP" \
     --ncbi-listing "$NCBI_LISTING" --catalog "$out/taxonomy.tsv" --out "$out/checked.tsv"
 ```
