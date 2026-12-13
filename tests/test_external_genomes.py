@@ -444,3 +444,20 @@ def test_figshare_file_names_are_read_word_by_word():
     found, _, gffs, prots = classify_files(files)
     assert [f["name"] for f in found] == genomes
     assert [f["name"] for f in prots] == proteins and [f["name"] for f in gffs] == ["Hap1.gff3"]
+
+
+def test_gwh_page_pubmed_links_and_paper_lookup():
+    from external_genomes import gwh, papers
+    page = ('<dt>Publication(s)</dt><dd><a href="https://ngdc.cncb.ac.cn/openlb/publication/OLB-PM-32133395">'
+            'Yibo Hu, et al. Genomic evidence. SCIENCE ADVANCES. 2020</a></dd>')
+    assert gwh.parse_page(page)["pmids"] == ["32133395"]
+
+    class Fake:
+        def get_json(self, url, data=None, allow_missing=False):
+            if "europepmc" in url:
+                return {"resultList": {"result": [{"doi": "10.1126/SCIADV.AAX5751", "title": "Genomic evidence."}]}}
+            return {"message": {"title": ["From Crossref"]}}
+    rows = [{"pmid": "32133395", "doi": "", "paper_title": ""}, {"pmid": "", "doi": "10.1/x", "paper_title": ""}]
+    papers.fill(rows, Fake())
+    assert rows[0]["doi"] == "10.1126/sciadv.aax5751" and rows[0]["paper_title"] == "Genomic evidence"
+    assert rows[1]["paper_title"] == "From Crossref"

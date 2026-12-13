@@ -53,6 +53,8 @@ def parse_page(text):
         if key and key not in fields:
             fields[key] = lines[i + 1]
     fields["dois"] = sorted(set(re.findall(r'href="https?://(?:dx\.)?doi\.org/([^"]+)"', text)))
+    # GWH links most papers through its literature pages, named by PubMed ID.
+    fields["pmids"] = sorted(set(re.findall(r'openlb/publication/OLB-PM-(\d+)', text)), key=int)
     return fields
 
 
@@ -137,7 +139,7 @@ def record(client, folder, accession):
         total_length=re.sub(r"[^\d]", "", fields.get("total_length", "")),
         release_date=fields.get("release_date", ""),
         bioproject=fields.get("bioproject", ""), biosample=fields.get("biosample", ""),
-        doi=";".join(fields.get("dois", [])), publication=plain(fields.get("publication", "")).strip("- "),
+        doi=";".join(fields.get("dois", [])), pmid=";".join(fields.get("pmids", [])), publication=plain(fields.get("publication", "")).strip("- "),
         license="GWH data policy (https://ngdc.cncb.ac.cn/gwh/policy)",
         insdc_mentions=insdc_mentions(fields.get("publication", "")),
         genome_url=base + genome if genome else "", genome_bytes=genome_size or "",

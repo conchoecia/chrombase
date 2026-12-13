@@ -9,7 +9,7 @@ COLUMNS = [
     "organism_name", "source_taxid", "ncbi_taxid", "taxid_method", "lineage_metazoa",
     "assembly_name", "claimed_level", "level", "level_evidence", "chromosome_count", "karyotype",
     "total_length", "release_date",
-    "bioproject", "biosample", "doi", "publication", "license",
+    "bioproject", "biosample", "doi", "pmid", "publication", "paper_title", "license",
     "insdc_mentions",      # INSDC accessions named in the record (assemblies, projects, samples)
     "derived_from",        # an INSDC assembly this one was built from (DNA Zoo draft), not a duplicate by itself
     "genome_url", "genome_bytes", "genome_md5",
@@ -100,8 +100,13 @@ def write(rows, path):
 
 
 def read(path):
+    """Rows of a catalog TSV; columns added since it was written are present and empty."""
     with open(path, newline="") as handle:
-        return list(csv.DictReader(handle, delimiter="\t"))
+        rows = list(csv.DictReader(handle, delimiter="\t"))
+    for row in rows:
+        for column in COLUMNS:
+            row.setdefault(column, "")
+    return rows
 
 
 def _cell(value):

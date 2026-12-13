@@ -5,6 +5,8 @@
   taxonomy  add NCBI taxids to catalog TSVs and merge them
   lengths   read DNA Zoo layout files for chromosome lengths (no FASTA download)
   dedup     check the merged catalog against the NCBI listing and chromosome map
+  papers    add paper DOIs (from PubMed IDs) and titles
+  export    write a checked catalog as a readable database for one source
   figshare-inventory  every figshare item the searches found, with a rule-based call on whether it shares a genome
   fetch     download one row's files into a permanent store, checking MD5 sums and logging the speed
   convert   turn downloaded files into the files the Chrombase build writes for an NCBI assembly
@@ -118,6 +120,25 @@ def cmd_figshare_inventory(args):
         print(f"{verdict}\t{n}")
 
 
+def cmd_papers(args):
+    from external_genomes import papers
+    rows = cat.read(args.catalog)
+    papers.fill(rows, Client(args.cache, min_interval=0.3), progress=_progress)
+    cat.write(rows, args.out)
+    print(f"{sum(1 for r in rows if r['paper_title'])} of {sum(1 for r in rows if r['pmid'] or r['doi'])} "
+          f"papers have a title")
+
+
+def cmd_export(args):
+    from external_genomes import dedup
+    rows = [r for r in cat.read(args.catalog) if not args.source or r["source"] == args.source]
+    with open(args.out, "w", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=dedup.EXPORT_COLUMNS, delimiter="\t", lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(dedup.export_row(r) for r in rows)
+    print(f"{len(rows)} rows written to {args.out}")
+
+
 def cmd_fetch(args):
     from external_genomes import fetch
     rows = [r for r in cat.read(args.catalog) if r["catalog_id"] == args.id]
@@ -165,6 +186,16 @@ def main(argv=None):
     p.add_argument("--lengths", action="append", help="catalog_id<TAB>comma-separated chromosome lengths")
     p.add_argument("--out", required=True)
     p.set_defaults(func=cmd_dedup)
+    p = sub.add_parser("papers", help="add paper DOIs (from PubMed IDs) and titles to a catalog")
+    p.add_argument("--catalog", required=True)
+    p.add_argument("--cache", required=True)
+    p.add_argument("--out", required=True)
+    p.set_defaults(func=cmd_papers)
+    p = sub.add_parser("export", help="a checked catalog as a readable database: links, paper, files, findings")
+    p.add_argument("--catalog", required=True, help="output of dedup")
+    p.add_argument("--source", help="only this source, e.g. GWH")
+    p.add_argument("--out", required=True)
+    p.set_defaults(func=cmd_export)
     p = sub.add_parser("figshare-inventory", help="every figshare item found, and whether it shares a genome assembly")
     p.add_argument("--cache", required=True)
     p.add_argument("--out", required=True)

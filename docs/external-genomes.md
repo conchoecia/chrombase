@@ -26,6 +26,8 @@ python3 $S lengths  --cache cache/ --catalog catalog.tsv --out dnazoo_lengths.ts
 python3 $S dedup    --catalog catalog.tsv --taxdump taxdump/ \
     --ncbi-listing input/33208_<date>.tsv --chromosome-map output/33208_<date>_chromosome_map.tsv \
     --lengths dnazoo_lengths.tsv --out checked.tsv
+python3 $S papers   --catalog checked.tsv --cache cache/ --out checked_papers.tsv
+python3 $S export   --catalog checked_papers.tsv --source GWH --out gwh_database.tsv
 python3 $S fetch    --catalog checked.tsv --id FIGSHARE:35275384.1 --cache cache/ --store store/ --client-label <machine>
 python3 $S convert  --accession FIGSHARE:35275384.1 --genome store/figshare/FIGSHARE_35275384.1/<genome> \
     --gff store/figshare/FIGSHARE_35275384.1/<gff> --protein store/figshare/FIGSHARE_35275384.1/<protein> \
@@ -50,6 +52,8 @@ Timed downloads of one real file from each source, December 2026, from three aca
 | GWH | 0.5–1.3 |
 
 At GWH's rate, a 1 GB genome takes 15 to 30 minutes.
+
+`papers` adds each paper's DOI and title. GWH links most papers by PubMed ID, which Europe PMC resolves to a DOI and title; any other DOI gets its title from Crossref. `export` then writes one source's checked catalog as a readable database. Each row starts with its identifiers and stable links: the GWH accession, landing page and download folder, the paper's DOI and PubMed links, and its title. Then come the files, and the duplicate check's class, `selection` and evidence.
 
 `taxdump/` is NCBI's `taxdump.tar.gz` unpacked (`names.dmp`, `nodes.dmp`, `merged.dmp`). The NCBI listing and chromosome map are the scrape's own files. Every request is cached under `--cache`, so a rerun or an interrupted run repeats nothing.
 

@@ -241,3 +241,28 @@ def _cross_source(rows, taxonomy):
                 if a["source"] != b["source"] and abs(a_total - b_total) <= TOTAL_TOLERANCE * max(a_total, b_total):
                     a["other_source_matches"] = ";".join(filter(None, [a["other_source_matches"], b["catalog_id"]]))
                     b["other_source_matches"] = ";".join(filter(None, [b["other_source_matches"], a["catalog_id"]]))
+
+
+EXPORT_COLUMNS = [
+    "catalog_id", "source", "accession", "organism_name", "ncbi_taxid", "taxid_method", "level", "chromosome_count",
+    "total_length", "release_date", "assembly_name", "title", "landing_url", "download_folder",
+    "doi", "doi_url", "pmid", "pubmed_url", "paper_title", "publication", "bioproject", "biosample",
+    "insdc_mentions", "derived_from", "genome_url", "genome_bytes", "gff_url", "protein_url", "checksum_url",
+    "license", "dedup_class", "selection", "matched_ncbi", "match_evidence", "upgrades_ncbi", "checks_possible",
+    "ncbi_species_assemblies", "ncbi_species_chromosome_assemblies", "ncbi_species_best_level",
+    "other_source_matches", "notes",
+]
+
+
+def export_row(row):
+    """A checked catalog row in reading order, with resolvable links for its DOI and PubMed ID."""
+    doi = (row.get("doi") or "").split(";")[0]
+    pmid = (row.get("pmid") or "").split(";")[0]
+    genome = row.get("genome_url") or ""
+    out = {column: row.get(column, "") for column in EXPORT_COLUMNS}
+    out.update(accession=row["catalog_id"].split(":", 1)[-1],
+               download_folder=genome.rsplit("/", 1)[0] + "/" if "download.cncb.ac.cn" in genome else "",
+               doi_url=f"https://doi.org/{doi}" if doi else "",
+               pubmed_url=f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/" if pmid else "")
+    return out
+
