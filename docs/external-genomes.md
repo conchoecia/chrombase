@@ -22,7 +22,7 @@ Not covered yet. In December 2026 each of these was listed through its public in
 | Bioplatforms Australia | 2, both due in INSDC | downloads need a login | no reader |
 | CNGB CNSA | not measurable: no bulk metadata | anonymous FTP, file names only | ask CNGB for an export |
 
-The [animal genome source survey](../validation/genome_sources/README.md) links public file lists from JGI, CUHK, CaltechDATA, Edmond, Borealis, Zenodo and Dryad. It also covers specialist portals, including a CoralDB file index, and lists additional deposits to investigate. Use its metadata tables to check candidates against a current NCBI listing. The survey does not change the sources read by the build.
+The [animal genome source survey](../validation/genome_sources/README.md) lists public files and assembly metadata for JGI, OceanOmics, specialist portals and research repositories. The [site log](../validation/genome_sources/SITES.md) records where to look and what each check established. The [search guide](../validation/genome_sources/SEARCH.md) explains how to find new repositories, check access and compare releases with a current NCBI listing. The survey leaves the build unchanged.
 
 GigaDB and BIPAA also hold 28 chromosome-level assemblies that NCBI files only at scaffold or contig level. In DNA Zoo, the six assemblies under `Preliminary/` (DNA Zoo marks them unfinished) and the older annotations under `annotations/` are skipped; two species have an annotation only there (*Mesocricetus auratus*, *Chinchilla*). Ensembl, UCSC GenArk, ENA and DDBJ are not read because they hold INSDC assemblies.
 
