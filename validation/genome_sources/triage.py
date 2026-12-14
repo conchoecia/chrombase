@@ -401,3 +401,91 @@ def lead_hints(leads, tax, reference):
                     animals.add(sp)
         row["animal_taxa"] = joined(map(str, animals))
         row["without_ncbi_chromosome"] = joined(map(str, animals - covered))
+
+
+REVIEW_LINKS = (
+    "catalog_id organism_name species_id site_id queue reason level assembly_name genome_file landing_url "
+    "species_url basis accession ncbi_status ncbi_organism ncbi_species_id ncbi_build ncbi_level "
+    "ncbi_bp accession_url next_check refresh_hold total_length genome_bytes license terms policy_url"
+).split()
+
+
+def _build_spacing(label):
+    """Normalize the delimiter in labels like Root_2.1 and Root2.1. Keep version digits intact."""
+    return re.sub(r"(?<=[a-z])[_ -]+(?=\d)", "", label)
+
+
+def review_links(checked, listing, tax):
+    """Connect open records to possible comparisons without changing a single intake decision."""
+    species, by_species, by_accession = {}, defaultdict(list), defaultdict(list)
+    for acc, ref in listing.items():
+        sp = str(tax.species_of(int(ref[feeds.TAXON])))
+        species[acc] = sp
+        if ref["Assembly Status"] == "current":
+            by_species[sp].append(acc)
+            by_accession[acc.partition(".")[0]].append(acc)
+
+    for key in sorted(checked):
+        row = checked[key]
+        if row["queue"] not in {"unresolved", "ungraded"}:
+            continue
+        sp = row["species_id"]
+        targets = defaultdict(set)
+        for acc in row["comparison_accessions"].split(";"):
+            if not feeds.ACC.fullmatch(acc):
+                continue
+            targets[acc].add("screen")
+            ref = listing.get(acc, {})
+            if ref.get("Assembly Status") == "current":
+                continue
+            # A suppressed RefSeq accession may have a current GenBank partner, or vice versa.
+            # Require both archive records to point to one another, even for a review hint.
+            pair = ref.get(feeds.PAIR)
+            partner = listing.get(pair, {})
+            if (
+                partner.get("Assembly Status") == "current"
+                and partner.get(feeds.PAIR) == acc
+                and pair[:3] != acc[:3]
+            ):
+                targets[pair].add("current_partner")
+            base, _, version = acc.partition(".")
+            for other in by_accession[base]:
+                if int(other.partition(".")[2]) > int(version):
+                    targets[other].add("later_version")
+
+        # A shared build label does not establish file equality. Preserve the original labels.
+        build = row["assembly_name"].casefold()
+        filename = row["genome_file"].casefold()
+        for acc in by_species.get(sp, ()):
+            name = listing[acc]["Assembly Name"].casefold()
+            if len(name) < 4 or not any(c.isdigit() for c in name):
+                continue
+            if name == build:
+                targets[acc].add("build_label")
+            elif build and _build_spacing(name) == _build_spacing(build):
+                targets[acc].add("label_separator")
+            if filename and re.search(
+                r"(?<![a-z0-9])" + re.escape(name) + r"(?![a-z0-9]|\.\d)", filename
+            ):
+                targets[acc].add("filename_label")
+        if row["ncbi_example"] and not any(
+            species.get(acc) == sp and listing[acc]["Assembly Status"] == "current" for acc in targets
+        ):
+            targets[row["ncbi_example"]].add("species_example")
+        if not targets:
+            targets[""].add("no_target")
+        for acc, basis in sorted(targets.items()):
+            ref = listing.get(acc, {})
+            yield dict(
+                row,
+                species_url=f"https://www.ncbi.nlm.nih.gov/datasets/genome/?taxon={sp}" if sp else "",
+                basis=joined(basis),
+                accession=acc,
+                ncbi_status=ref.get("Assembly Status", "outside_listing" if acc else ""),
+                ncbi_organism=ref.get("Organism Name", ""),
+                ncbi_species_id=species.get(acc, ""),
+                ncbi_build=ref.get("Assembly Name", ""),
+                ncbi_level=ref.get(feeds.LEVEL, ""),
+                ncbi_bp=ref.get(feeds.TOTAL, ""),
+                accession_url=f"https://www.ncbi.nlm.nih.gov/datasets/genome/{acc}/" if acc else "",
+            )

@@ -970,3 +970,68 @@ def test_watch_links_newer_releases_without_reassigning_original_members(taxdump
     assert entry["status"] == "missing_members" and entry["newer_catalog_ids"] == later
     inventory[later]["missing_since"] = str(DAY.date())
     assert triage.newer_releases(inventory.values()) == {}
+
+
+def test_comparison_links_expose_historical_pairs_without_promoting_them(taxdump):
+    tax = taxonomy.Taxonomy(taxdump)
+    refs = listing()
+    refs[PAIR]["Assembly Status"] = "suppressed"
+    refs[ACC]["Assembly Name"] = "Fish_v1.1"
+    example = dict(
+        queue="unresolved",
+        species_id="42",
+        ncbi_example=ACC,
+        assembly_name="",
+        genome_file="",
+        comparison_accessions=PAIR,
+    )
+    rows = list(triage.review_links({"x": example}, refs, tax))
+    assert {(x["accession"], x["basis"], x["ncbi_status"]) for x in rows} == {
+        (ACC, "current_partner", "current"),
+        (PAIR, "screen", "suppressed"),
+    }
+    assert example["queue"] == "unresolved" and "basis" not in example
+    refs[ACC][feeds.PAIR] = ""
+    results = list(triage.review_links({"x": example}, refs, tax))
+    assert {r["basis"] for r in results} == {"screen", "species_example"}
+    later = ACC.replace(".1", ".2")
+    refs[later] = {**refs.pop(ACC), feeds.ACC_KEY: later}
+    alternate = dict(example, comparison_accessions=ACC, ncbi_example=later)
+    results = list(triage.review_links({"x": alternate}, refs, tax))
+    assert {(r["basis"], r["ncbi_status"]) for r in results} == {
+        ("screen", "outside_listing"),
+        ("later_version", "current"),
+    }
+
+
+def test_ungraded_build_labels_link_without_copying_levels_across_taxa_or_versions(taxdump):
+    tax = taxonomy.Taxonomy(taxdump)
+    refs = listing()
+    other = "GCA_123456789.2"
+    refs[ACC]["Assembly Name"] = "Source_1.0"
+    refs[PAIR]["Assembly Name"] = "Source_1.01"
+    refs[other] = {**refs[ACC], feeds.TAXON: "43", feeds.ACC_KEY: other}
+    example = dict(
+        queue="ungraded",
+        species_id="42",
+        level="",
+        ncbi_example=PAIR,
+        assembly_name="source_1.0",
+        genome_file="GCF_Source_1.0_genomic.fa.gz",
+        comparison_accessions="",
+    )
+    links = list(triage.review_links({"a": example, "b": dict(example, queue="excluded")}, refs, tax))
+    assert len(links) == 1 and links[0]["accession"] == ACC
+    assert links[0]["basis"] == "build_label;filename_label"
+    assert links[0]["level"] == "" and links[0]["ncbi_level"] == "Chromosome"
+    assert links[0]["species_url"].endswith("taxon=42") and links[0]["accession_url"].endswith(
+        "/" + ACC + "/"
+    )
+    example.update(assembly_name="Source1.0", genome_file="")
+    (spaced,) = triage.review_links({"x": example}, refs, tax)
+    assert spaced["basis"] == "label_separator" and spaced["accession"] == ACC
+    example.update(
+        assembly_name="Source10", genome_file="source_1.010_source_1.0.1_genomic.fa", ncbi_example=""
+    )
+    (empty,) = triage.review_links({"x": example}, refs, tax)
+    assert empty["basis"] == "no_target" and empty["accession_url"] == ""

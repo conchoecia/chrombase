@@ -491,6 +491,7 @@ def outputs(
     changes = list(triage.changes(previous, checked))
     save("changes", CHANGE_FIELDS, changes)
     save("unresolved", columns, (v for v in checked.values() if v["queue"] == "unresolved"))
+    save("review_links", triage.REVIEW_LINKS, triage.review_links(checked, reference, tax))
     save("decisions", triage.DECISIONS, stash.get("decisions", {}).values())
     cohort = list(triage.watch(stash.get("cohort", {}), checked, reference))
     save("watch", triage.TRACKING, cohort)

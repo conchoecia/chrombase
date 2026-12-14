@@ -75,8 +75,34 @@ text. Store local annotations separately from the immutable snapshots.
 | Where can we find new sources? | `leads.tsv`, `lead_changes.tsv`, `new_hosts.tsv`, `deposits.tsv` and `file_leads.tsv`. Review each before adding it to the register. |
 | Which records are ready to evaluate? | `candidates.tsv` lists automatically flagged records. `distinct.tsv` lists chromosome-scale releases marked distinct by a reviewer. Both use the Chrombase catalog columns. Check the sample, assembly, access conditions, provenance, release history and potential mirrors before intake. |
 | What needs more evidence? | `screen.tsv` contains the full duplicate check. `unresolved.tsv` lists the open identity questions with reasons, comparison accessions, next checks and links. `pending.tsv` tracks incomplete metadata work. |
+| Where are the source page and the relevant NCBI records? | `review_links.tsv` pairs open and ungraded source records with their archive links, names, levels and status. |
 | What happened to previously grouped cases? | `watch.tsv` preserves the review groups. `watch_changes.tsv` lists changes after the initial baseline. `decisions.tsv` holds the local review decisions. |
 | What were the inputs? | `inventory.tsv` and `ncbi.tsv` retain the metadata. `manifest.json` has input and output SHA-256 hashes, the preceding snapshot, reader receipts and counts. `state.json` holds the indexes and search history. |
+
+### Read the comparison links
+
+Filter `review_links.tsv` by `site_id` (for example, `echinobase` or `simr`)
+or `organism_name`. The source page and the taxon search are separate from
+each accession link. The source level can be blank when the archive level
+is known. Never transfer a level to a portal release based on its label.
+
+The `basis` column explains each lead. `screen` marks a comparison from
+the duplicate check, including a cited draft or a conflicting taxon.
+`current_partner` requires a reciprocal link between a historical release
+and its current GenBank or RefSeq partner. `later_version` identifies
+a newer current version of the same accession stem. `build_label` and
+`filename_label` flag a current same-species build name with a digit,
+matched case-insensitively as a whole label or a bounded string in a filename.
+`label_separator` flags the same build label after removing spaces, hyphens
+or underscores between a letter and a digit, as in `Root_2.1` and `Root2.1`.
+Version digits and decimal points stay intact.
+`species_example` only gives an example from the same species. `no_target`
+keeps an open row visible when no comparison was found. `outside_listing`
+means a cited accession was absent from the supplied reference. Check the
+archive history before concluding it was suppressed.
+
+Count distinct `catalog_id` values in this table. Multiple links can refer to
+one source record. These hints have no effect on the queues or decisions.
 
 ### How to count
 
