@@ -56,6 +56,10 @@ REPORT_FIELDS = [
 LEAD_FIELDS = "lead_id source source_doi title landing_url host updated known_sites animal_taxa without_ncbi_chromosome".split()
 
 
+class AssemblyPageMismatch(ValueError):
+    """The public metadata returned for an accession did not establish that exact release."""
+
+
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
@@ -122,16 +126,39 @@ class PublicMetadata:
             time.sleep(5)
 
     def get(self, url, allow_missing=False):
+        base = gwh.PAGE.split("{")[0]
+        accession = gwh.ACCESSION.fullmatch(url[len(base) :]) if url.startswith(base) else None
         try:
-            return self.read(url).decode("utf-8")
+            page = self.read(url).decode("utf-8")
         except HTTPError as error:
-            if not allow_missing or error.code != 404:
+            if allow_missing and error.code == 404:
+                return None
+            if not accession or error.code not in {301, 302, 303, 307, 308}:
                 raise
-            return None
+            # GWH assigns a numeric display page to a versioned accession. Accept only
+            # that exact same-host route, then check the accession printed on the page.
+            target = re.fullmatch(
+                r"(?:https://ngdc\.cncb\.ac\.cn)?/gwh/Assembly/(\d+)/show",
+                error.headers.get("Location", ""),
+            )
+            if not target:
+                raise
+            page = self.read(base + target[1] + "/show").decode("utf-8")
+        if accession and gwh.parse_page(page).get("accession") != accession[1]:
+            raise AssemblyPageMismatch("Unexpected GWH assembly page")
+        return page
 
     def get_json(self, url, allow_missing=False, **kw):
         try:
-            return json.loads(self.read(url, **kw))
+            data = json.loads(self.read(url, **kw))
+            if (
+                url.startswith(gwh.API.split("{")[0])
+                and data
+                and data.get("assemblyAccession")
+                and data["assemblyAccession"] != url.rsplit("/", 1)[-1]
+            ):
+                raise AssemblyPageMismatch("Unexpected GWH API accession")
+            return data
         except HTTPError as error:
             if not allow_missing or error.code != 404:
                 raise
@@ -165,6 +192,7 @@ def allowed(url):
                 (figshare.API + "/articles/", r"\d+"),
                 (gwh.API.split("{")[0], r"GWH[A-Z]{4}\d{8}(\.\d+)?"),
                 (gwh.PAGE.split("{")[0], r"GWH[A-Z]{4}\d{8}(\.\d+)?"),
+                (gwh.PAGE.split("{")[0], r"\d+/show"),
                 (gwh.DOWNLOAD, r"[^/?#]+GWH[A-Z]{4}\d{8}(\.\d+)?/"),
                 (dnazoo.BUCKET, r"[^/?#]+/README\.json"),
                 (ECHINOBASE, r"[A-Za-z]+[0-9.]+/"),
@@ -444,7 +472,9 @@ def figshare_window(client, since, prior=None, waiting=None):
                 break
         else:
             raise ValueError("Incomplete figshare search window")
-    for key in sorted(ids):
+    for done, key in enumerate(sorted(ids)):
+        if len(ids) >= 50 and done % 50 == 0:
+            print(f"Figshare articles checked: {done} of {len(ids)}", flush=True)
         url = f"{figshare.API}/articles/{key}"
         try:
             article = client.get_json(url, allow_missing=True)
@@ -653,26 +683,35 @@ def directory(client, site, previous, known, budget):
         else:
             item["detail"] = "pending"
         if item["detail"] == "pending":
-            pending.append((item["revision"] == (before or {}).get("revision"), key))
+            unchanged = item["revision"] == (before or {}).get("revision")
+            # Visit previously untried entries before repeating failures on an unchanged revision.
+            if unchanged and before.get("issue"):
+                item.update(issue=before["issue"], failures=before.get("failures", 1))
+            pending.append((item.get("failures", 0), unchanged, key))
 
     rows = []
-    for _, key in sorted(pending)[:budget]:
+    for failures, _, key in sorted(pending)[:budget]:
         folder = index[key]["folder"]
         try:
             if site == "gwh":
                 row = gwh.record(client, folder, key.split(":", 1)[1])
             else:
                 row = dnazoo.record(client, folder)
+        except AssemblyPageMismatch:
+            index[key].update(issue="assembly accession mismatch", failures=failures + 1)
+            continue
         except HTTPError as error:
             if error.code not in {301, 302, 303, 307, 308, 404, 410}:
                 raise
-            index[key]["issue"] = f"HTTP {error.code}"
+            index[key].update(issue=f"HTTP {error.code}", failures=failures + 1)
             continue
         if not row or row["catalog_id"] != key or "no metadata from the API" in row["notes"]:
-            index[key]["issue"] = "no usable assembly details"
+            index[key].update(issue="no usable assembly details", failures=failures + 1)
             continue
         rows.append(row)
         index[key]["detail"] = "checked"
+        index[key].pop("issue", None)
+        index[key].pop("failures", None)
     return rows, index
 
 

@@ -21,7 +21,7 @@ SITES = [*INVENIO, "dryad", *DATAVERSE]
 FIELDS = (
     "site_id source_doi landing_url last_seen detail release access file_count genome_files archive_files"
 ).split()
-FILES = FIELDS[:7] + ["role", "file_name", "size_bytes", "reported_checksum"]
+FILES = FIELDS[:7] + ["tracked_dois", "role", "file_name", "size_bytes", "reported_checksum"]
 
 
 def endpoint(site, doi):
@@ -154,15 +154,18 @@ def records(client, site, leads, previous, budget, today, digest):
         if not url:
             continue
         prior = previous.get(doi, {})
-        changed = updated.get(doi, "") > prior.get("updated", "")
+        # A broken DOI must not permanently occupy the first slot of a limited scan.
+        attempted = prior.get("last_attempt", prior.get("last_seen", ""))
+        changed = updated.get(doi, "") > prior.get("attempted_update", prior.get("updated", ""))
         result[doi] = {
             "revision": "",
             **prior,
             "landing_url": "https://doi.org/" + doi,
             "detail": "pending",
         }
-        order.append((not changed and bool(prior.get("last_seen")), prior.get("last_seen", ""), doi))
+        order.append((not changed and bool(attempted), attempted, doi))
     for _, _, doi in sorted(order)[:budget]:
+        result[doi].update(last_attempt=str(today), attempted_update=updated.get(doi, ""))
         try:
             release, access, files = manifest(client, site, doi)
         except (KeyError, TypeError, ValueError) as error:
@@ -202,12 +205,28 @@ def records(client, site, leads, previous, budget, today, digest):
 
 
 def tables(indexes):
-    deposits, files = [], []
+    """Keep each DOI's check history. Collapse only verified aliases of an identical release."""
+    deposits, files, groups = [], [], {}
     for site in SITES:
         for doi, item in sorted(indexes.get(site, {}).items()):
             row = dict(item, site_id=site, source_doi=doi)
             deposits.append(row)
-            files.extend({**row, **f} for f in item.get("files", []))
+            if not item.get("files"):
+                continue
+            # A version number alone is not globally unique (e.g. Dataverse version 1.0).
+            release_doi = doi
+            if site == "zenodo" and item.get("release") and item.get("revision"):
+                release_doi = "10.5281/zenodo." + item["release"]
+            groups.setdefault((site, release_doi, item["revision"]), []).append(row)
+    for (_, doi, _), rows in groups.items():
+        latest = max(rows, key=lambda r: (r["detail"] == "checked", r["last_seen"]))
+        public = dict(
+            latest,
+            source_doi=doi,
+            landing_url="https://doi.org/" + doi,
+            tracked_dois=";".join(r["source_doi"] for r in rows),
+        )
+        files.extend({**public, **f} for f in latest["files"])
     return deposits, files
 
 

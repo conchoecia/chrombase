@@ -556,7 +556,7 @@ def outputs(
         *(f"| {k} | {v} |" for k, v in sorted(counts["sites"].items())),
         "",
         f"Review {len(pending):,} pending metadata records and {len(hosts):,} unlisted hosts.",
-        f"The file index covers {len(datasets):,} tracked deposits with {len(files):,} sequence or archive leads.",
+        f"The file index covers {len(datasets):,} tracked DOIs with {len(files):,} sequence or archive leads.",
         "Check sites.tsv for the scope of each reader and its last successful date. "
         "A link change or DOI is a lead. No downloads or changes to Chrombase were made.",
         "",
@@ -658,7 +658,7 @@ def refresh(args, now, client=None):
         for s in feeds.MODES
         if s in selected
         and (
-            args.force
+            (args.force and (not args.feed or s in args.feed))
             or due(receipts.get(s, {}), today)
             or (s == "ncbi" and (old.get("reference") != "live" or retry_reference.exists()))
         )

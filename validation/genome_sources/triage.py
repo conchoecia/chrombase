@@ -14,7 +14,7 @@ RAW = catalog.COLUMNS + EXTRA
 PROVENANCE = "site_id channel first_seen last_seen missing_since".split()
 RESULT = (
     "catalog_id source organism_name species_id level queue reason next_check comparison_accessions "
-    "ncbi_example ncbi_groups landing_url genome_url terms policy_url review_key disposition"
+    "ncbi_example ncbi_groups landing_url genome_url terms policy_url review_key disposition newer_catalog_ids"
 ).split()
 DECISIONS = "catalog_id review_key decision accession evidence_url".split()
 ALIASES = {
@@ -186,6 +186,31 @@ def decide(row, active, groups, taxa, by_taxon, by_span, old_versions):
     return "unresolved", screen, "Review the duplicate evidence and release history"
 
 
+def newer_releases(rows):
+    """Find newer provider versions without assuming that the files or specimens match."""
+    versions = {}
+    active = defaultdict(lambda: defaultdict(list))
+    for row in rows:
+        if row["source"] == "GWH":
+            base, version = dedup._version(row)
+        elif row["source"] == "figshare" and row["source_version"].isdigit():
+            base, version = row["source_id"], int(row["source_version"])
+        else:
+            continue
+        if base:
+            origin = row["source"], base
+            key = row["catalog_id"]
+            versions[key] = (origin, version)
+            if not row["missing_since"]:
+                active[origin][version].append(key)
+    newest = {origin: max(releases) for origin, releases in active.items()}
+    return {
+        key: active[origin][newest[origin]]
+        for key, (origin, version) in versions.items()
+        if newest.get(origin, -1) > version
+    }
+
+
 def screen(inventory, listing, tax, sites, chrom, lengths, decisions, cohort=None, indexes=None):
     """Preserve normal dedup fields verbatim. The separate queue is for human review only."""
     holds = {
@@ -212,22 +237,15 @@ def screen(inventory, listing, tax, sites, chrom, lengths, decisions, cohort=Non
     for subset in (present, missing):
         if subset:
             dedup.check(subset, list(active.values()), tax, chrom, lengths)
-    newest = defaultdict(int)
-    for row in present:
-        if row["source"] == "figshare" and row["source_version"].isdigit():
-            item = row["source_id"]
-            newest[item] = max(newest[item], int(row["source_version"]))
-    older = {
-        r["catalog_id"]
-        for r in present
-        if r["source"] == "figshare"
-        and r["source_version"].isdigit()
-        and newest[r["source_id"]] > int(r["source_version"])
-    }
+    older = newer_releases(rows)
+    for original in sorted(holds):
+        for release in older.get(original, ()):
+            holds.setdefault(release, "Check the earlier review group and compare the new release")
 
     for row in rows:
         key = row["catalog_id"]
         site = sites[row["site_id"]]
+        row["newer_catalog_ids"] = joined(older.get(key, ()))
         sp = str(tax.species_of(int(row["ncbi_taxid"]))) if row["ncbi_taxid"] else ""
         row.update(species_id=sp, terms=site["terms"], policy_url=site["policy_url"], disposition="")
         row["queue"], row["reason"], row["next_check"] = decide(
@@ -246,6 +264,7 @@ def screen(inventory, listing, tax, sites, chrom, lengths, decisions, cohort=Non
         row["review_key"] = feeds.digest(
             [
                 holds.get(key, ""),
+                row["newer_catalog_ids"],
                 deposit.get("revision"),
                 [inventory[key][k] for k in RAW],
                 sp,
@@ -276,7 +295,9 @@ def screen(inventory, listing, tax, sites, chrom, lengths, decisions, cohort=Non
 WATCHLIST = (
     "group catalog_ids species species_id hold check_next landing_url same_species_example"
 ).split()
-TRACKING = WATCHLIST + "status missing_ids compared_to queues reason current_evidence".split()
+TRACKING = (
+    WATCHLIST + "status missing_ids newer_catalog_ids compared_to queues reason current_evidence".split()
+)
 
 
 def watch(cohort, checked, listing):
@@ -285,6 +306,15 @@ def watch(cohort, checked, listing):
         ids = set(original["catalog_ids"].split(";"))
         members = [checked[i] for i in sorted(ids) if i in checked and not checked[i]["missing_since"]]
         missing = ids - {r["catalog_id"] for r in members}
+        newer = sorted(
+            {
+                release
+                for k in ids
+                if k in checked
+                for release in checked[k].get("newer_catalog_ids", "").split(";")
+                if release and release not in ids
+            }
+        )
         candidates = joined(
             a
             for r in members
@@ -300,16 +330,21 @@ def watch(cohort, checked, listing):
             status = "conflict"
         elif any(r["species_id"] != original["species_id"] for r in members):
             status = "verify_taxon"
+        elif newer:
+            status = "newer_release"
         elif candidates or any(r["queue"] in {"candidate", "archive_link"} for r in members):
             status = "review_evidence"
         yield dict(
             original,
             status=status,
             missing_ids=joined(missing),
+            newer_catalog_ids=joined(newer),
             compared_to=candidates,
             queues=joined(r["queue"] for r in members),
             reason=joined(r["reason"] for r in members),
-            current_evidence=feeds.digest([r["review_key"] for r in members]),
+            current_evidence=feeds.digest(
+                [r["review_key"] for r in members] + [checked[k]["review_key"] for k in newer]
+            ),
         )
 
 

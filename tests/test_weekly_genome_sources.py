@@ -345,6 +345,11 @@ def test_weekly_checkpoint_partial_recovery_and_atomic_failure(tmp_path, taxdump
     assert weekly.refresh(args, DAY + timedelta(days=8)) == 0
     assert sorted(seen) == [("datacite", "2025-12-28"), ("jgi", "2025-12-28")]
     assert not list(weekly.table(current / "lead_changes.tsv"))
+    args.force = True
+    seen.clear()
+    assert weekly.refresh(args, DAY + timedelta(days=9)) == 0
+    assert sorted(s for s, since in seen) == ["datacite", "jgi"]
+    args.force = False
     good = current.resolve()
     errors.add("ncbi")
     with pytest.raises(ValueError, match="Reference refresh failed"):
@@ -819,3 +824,149 @@ def test_source_review_holds_are_version_specific(taxdump):
     item["revision"] = "two"
     after = triage.screen(rows, listing(), tax, sites, {}, {}, review, indexes=index)["Dryad:1"]
     assert after["queue"] == "unresolved" and after["disposition"] == "stale"
+
+
+def test_file_leads_keep_doi_aliases_without_double_counting_a_release():
+    from validation.genome_sources import deposits
+
+    concept, version, other = (f"10.5281/zenodo.{n}" for n in (12, 13, 14))
+    item = dict(
+        release="13",
+        revision="abc",
+        files=[dict(file_name="animal.fa")],
+        detail="checked",
+        last_seen="2026-01-01",
+    )
+    current = {concept: dict(item, detail="pending"), version: item, other: dict(item, release="14")}
+    datasets, files = deposits.tables({"zenodo": current})
+    assert len(datasets) == 3 and len(files) == 2
+    assert files[0]["detail"] == "checked"
+    assert files[0]["source_doi"] == version
+    assert files[0]["landing_url"] == "https://doi.org/" + version
+    assert files[0]["tracked_dois"] == concept + ";" + version
+    # Preserve any disagreement in the manifests, and unrelated local version numbers.
+    current[concept]["revision"] = "different"
+    assert len(deposits.tables({"zenodo": current})[1]) == 3
+    assert len(deposits.tables({"cuhk": {"first": item, "second": item}})[1]) == 2
+
+
+def test_deposit_budget_rotates_past_broken_records(monkeypatch):
+    from validation.genome_sources import deposits
+
+    first, second = (f"10.5281/zenodo.{n}" for n in (10, 20))
+    hits = []
+
+    def check(client, site, doi):
+        hits.append(doi)
+        if doi == first and hits.count(first) == 1:
+            raise ValueError("no manifest")
+        return doi.rsplit(".", 1)[1], "open", []
+
+    monkeypatch.setattr(deposits, "manifest", check)
+    leads = {key: dict(source_doi=key, updated="2025-12-27") for key in [first, second]}
+    prior = {}
+    for i in range(3):
+        prior = deposits.records(
+            None, "zenodo", leads, prior, 1, DAY.date() + timedelta(weeks=i), feeds.digest
+        )
+        if i < 2:
+            assert prior[first]["issue"] and prior[first]["detail"] == "pending"
+    assert hits == [first, second, first]
+    assert "issue" not in prior[first] and prior[first]["detail"] == "checked"
+    leads[first]["updated"] = "2026-01-17"
+    deposits.records(None, "zenodo", leads, prior, 1, DAY.date() + timedelta(weeks=3), feeds.digest)
+    assert hits[-1] == first
+
+
+def test_directory_budget_rotates_and_preserves_failure_until_checked(monkeypatch):
+    first, second = "GWH:A", "GWH:B"
+    monkeypatch.setattr(
+        feeds,
+        "gwh_index",
+        lambda _: {k: dict(folder=k[4:] + "/", revision="release") for k in (first, second)},
+    )
+    hits = []
+
+    def load(client, folder, acc):
+        hits.append(acc)
+        if len(hits) > 1:
+            return {"catalog_id": "GWH:" + acc, "notes": ""}
+
+    monkeypatch.setattr(feeds.gwh, "record", load)
+    prior = {}
+    for i in range(3):
+        _, prior = feeds.directory(None, "gwh", prior, {}, 1)
+        if i < 2:
+            assert prior[first]["issue"] and prior[first]["detail"] == "pending"
+    assert hits == ["A", "B", "A"]
+    assert "issue" not in prior[first] and prior[first]["detail"] == "checked"
+
+
+def test_gwh_numeric_display_page_must_match_the_original_accession(monkeypatch):
+    from urllib.error import HTTPError
+
+    accession = "GWHABCD00000001.2"
+    source = feeds.gwh.PAGE.format(accession)
+    page = feeds.gwh.PAGE.format("321/show")
+    client = feeds.PublicMetadata()
+
+    def check(target, display=accession):
+        redirect = HTTPError(source, 302, "Found", {"Location": target}, None)
+        reader = Reader(redirect, f"<p>Accession No.</p><p>{display}</p>".encode())
+        monkeypatch.setattr(client, "read", reader.read)
+        return reader
+
+    for target in (page, "/gwh/Assembly/321/show"):
+        reader = check(target)
+        assert accession in client.get(source)
+        assert [u for u, kw in reader.calls] == [source, page]
+    check(page, display="GWHABCD00000001.1")
+    with pytest.raises(feeds.AssemblyPageMismatch):
+        client.get(source)
+    for target in (
+        page + "?token=x",
+        page + "/genome.fa",
+        page.replace("ngdc.cncb.ac.cn", "example.org"),
+    ):
+        reader = check(target)
+        with pytest.raises(HTTPError):
+            client.get(source)
+        assert len(reader.calls) == 1
+        assert not feeds.allowed(target)
+    assert feeds.allowed(page)
+    reader = Reader(b'{"assemblyAccession":"GWHABCD00000002"}')
+    monkeypatch.setattr(client, "read", reader.read)
+    with pytest.raises(feeds.AssemblyPageMismatch):
+        client.get_json(feeds.gwh.API.format("GWHABCD00000001"))
+
+
+@pytest.mark.parametrize("source,base", [("figshare", "123"), ("GWH", "GWHABCD00000001")])
+def test_watch_links_newer_releases_without_reassigning_original_members(taxdump, source, base):
+    sites, _ = source_guide.tables()
+    tax = taxonomy.Taxonomy(taxdump)
+    first, later = (f"{source.upper()}:{base}.{v}" for v in (1, 2))
+    records = [
+        dict(
+            external(name="Example second"),
+            source=source,
+            source_id=base,
+            source_version=version,
+            catalog_id=key,
+        )
+        for version, key in (("1", first), ("2", later))
+    ]
+    inventory = {}
+    weekly.apply_rows(inventory, records, sites, "file/records", DAY.date())
+    cohort = {"original": dict(group="original", catalog_ids=first, species_id="43", hold="")}
+    result = triage.screen(inventory, listing(), tax, sites, {}, {}, {}, cohort)
+    assert result[first]["newer_catalog_ids"] == later and result[first]["reason"] == "older_version"
+    assert result[later]["queue"] == "unresolved" and result[later]["reason"] == "prior_review_hold"
+    (entry,) = triage.watch(cohort, result, listing())
+    assert entry["status"] == "newer_release" and entry["catalog_ids"] == first
+    assert entry["newer_catalog_ids"] == later
+    inventory[first]["missing_since"] = str(DAY.date())
+    result = triage.screen(inventory, listing(), tax, sites, {}, {}, {}, cohort)
+    (entry,) = triage.watch(cohort, result, listing())
+    assert entry["status"] == "missing_members" and entry["newer_catalog_ids"] == later
+    inventory[later]["missing_since"] = str(DAY.date())
+    assert triage.newer_releases(inventory.values()) == {}

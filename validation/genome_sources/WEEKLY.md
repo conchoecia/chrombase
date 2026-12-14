@@ -24,7 +24,8 @@ safe to call more frequently. Each live reader becomes due seven UTC dates
 after its last successful check. A failed reader is due on the next call.
 Overlapping runs stop at the state lock. Nothing installs a schedule. Use
 `--force` for an immediate repeat or `--feed jgi --feed echinobase` to limit a
-live check. NCBI is included when due unless a local reference is supplied.
+live check. With `--feed`, `--force` applies only to those named readers.
+NCBI is included when due unless a local reference is supplied.
 
 The initial run seeds the inventory from the [portal records](portal_records.tsv),
 [file table](assembly_files.tsv), [OceanOmics](oceanomics.tsv) and
@@ -119,7 +120,7 @@ interpreting a successful check.
 |---|---|
 | `reference` | [NCBI Datasets](https://www.ncbi.nlm.nih.gov/datasets/docs/v2/reference-docs/data-reports/genome-assembly/) for taxon 33208. Pagination must account for every accession. |
 | `catalog` | InsectBase organism metadata, LepBase assembly search, the CoralDB host genome tree, OceanOmics curated assembly listings and small statistics reports, and the JGI Metazoa search. |
-| `directory` | DNA Zoo object keys, sizes and ETags, and GWH animal folder names and timestamps. Inspect changed or new folders first. Existing imports can supply the initial details. |
+| `directory` | DNA Zoo object keys, sizes and ETags, and GWH animal folder names and timestamps. Inspect changed or new folders first. Existing imports can supply the initial details. A numeric display page on the GWH host must show the exact requested accession. |
 | `window` | The existing [Figshare searches](../../src/external_genomes/figshare.py) with [modified_since](https://docs.figshare.com/old_docs/api/articles/). Retain additional candidate files within each deposit, including alternate haplotypes. |
 | `discovery` | [DataCite dataset titles](https://api.datacite.org/dois) and [Europe PMC article titles](https://europepmc.org/RestfulWebService). A paper and a deposit are separate leads. |
 | `files` | File metadata for tracked public DOIs in [Zenodo](https://developers.zenodo.org/), CaltechDATA, [Dryad](https://datadryad.org/api/v2/docs/), Borealis, CUHK, Edmond and Harvard Dataverse. No content URLs are requested. |
@@ -134,13 +135,19 @@ A search window does not establish that older records have disappeared. A
 full catalog can mark rows absent, retaining their evidence for later review.
 
 Use `--detail-limit N` to adjust the work budget per directory and file
-reader. The default is 50. A pending record is not a confirmed absence.
-`deposits.tsv` reports the file count and last check. `file_leads.tsv` uses
+reader. The default is 50. New or changed entries get priority. The remaining
+budget rotates through older checks so a broken entry can be retried without
+blocking other entries. A pending record is not a confirmed absence.
+`deposits.tsv` reports the file count and last successful check for each
+tracked DOI. `file_leads.tsv` uses
 the same filename and minimum-size filters as the Figshare reader, so
 small or unusually named assemblies can be missed. Recheck any missing file,
 access restriction or disagreement in size or checksum. For a [Zenodo concept DOI](https://support.zenodo.org/help/en-gb/1-upload-deposit/97-what-is-doi-versioning),
 only a numeric metadata version on the same public API can be checked.
-The record must confirm both identifiers. A restricted or archived
+The record must confirm both identifiers. When the concept and version
+point to the same release and agree on the full file manifest, the file list
+uses the version DOI and keeps both in `tracked_dois`. Different releases
+stay separate even when they share a filename or checksum. A restricted or archived
 file needs a separate access check. The [JGI search](https://files.jgi.doe.gov/apidoc/)
 combines analysis and project views by IMG ID. Its keyword results do not
 cover all historical JGI projects. Records marked `PURGED` need restoration.
@@ -174,8 +181,12 @@ have several catalog records, including mirrors. The grouped watch list can
 be narrower than the new record-level review queue, which also includes
 uncertain identifier and length matches and issues at lower assembly levels.
 Do not add the two counts together. A missing member is
-explicit. Existing open groups cannot silently become candidates. Compare
-the release, sample and haplotype before closing an identity question.
+explicit. For GWH and Figshare, `newer_catalog_ids` links to the newest
+observed version of the same provider accession or article. The original
+group keeps its membership. Check each new file separately, especially for
+articles with multiple species or haplotypes. An open group and its newer
+versions stay out of automatic candidate exports. Compare the release,
+sample and haplotype before closing an identity question.
 
 To record a decision, copy the header of `decisions.tsv` into a separate
 private file. Copy `catalog_id` and `review_key` from the screen. Enter
