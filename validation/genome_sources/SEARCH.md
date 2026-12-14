@@ -6,6 +6,9 @@ haplotype where known. The [site log](SITES.md) covers mostly nonhuman
 animals. A small [other eukaryotes](SITES.md#other-eukaryotes) section
 illustrates additional search routes.
 
+To repeat the survey and track changed releases, follow the
+[weekly refresh and review workflow](WEEKLY.md).
+
 - [Choose a starting point](#choose-a-starting-point)
 - [Find repositories beyond this list](#find-repositories-beyond-this-list)
 - [Check a deposit without downloading sequence](#check-a-deposit-without-downloading-sequence)

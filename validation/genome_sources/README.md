@@ -37,6 +37,12 @@ release may differ. The [name search](SEARCH.md#follow-up-when-an-accession-is-m
 lists possible references for another 345 source rows, including entries
 where NCBI uses a different name. It does not assign an accession to them.
 
+## Weekly updates
+
+Use the [weekly survey guide](WEEKLY.md) to refresh public metadata,
+compare releases with the current NCBI listing and follow unresolved groups.
+Keep live results in a private state directory outside this checkout.
+
 ## Where to look first
 
 - **[OceanOmics](SEARCH.md#oceanomics-example)** has 153 curated haplotype
