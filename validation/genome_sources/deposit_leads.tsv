@@ -1,0 +1,45 @@
+source	organism_name	source_doi	claim	follow_up	landing_url
+AGDR	Arripis trutta	10.57748/eqjr-e358	assembly	Check assembly level, kaitiaki permissions and data access process.	https://doi.org/10.57748/eqjr-e358
+AGDR	Geotria australis	10.57748/gnre-sy40	assembly	Check assembly level, kaitiaki permissions and data access process.	https://doi.org/10.57748/gnre-sy40
+AGDR	Latridopsis ciliaris	10.57748/he1b-w867	assembly	Check assembly level, kaitiaki permissions and data access process.	https://doi.org/10.57748/he1b-w867
+AGDR	Megadyptes antipodes	10.57748/b9k0-w571	assembly	Check assembly level, kaitiaki permissions and data access process.	https://doi.org/10.57748/b9k0-w571
+AGDR	Notiomystis cincta	10.57748/zd00-d451	assembly	Check assembly level, kaitiaki permissions and data access process.	https://doi.org/10.57748/zd00-d451
+AGDR	Perna canaliculus	10.57748/ggr1-pn29	assembly	Check assembly level, kaitiaki permissions and data access process.	https://doi.org/10.57748/ggr1-pn29
+AGDR	Polyprion oxygeneios	10.57748/sxpe-r222	assembly	Check assembly level, kaitiaki permissions and data access process.	https://doi.org/10.57748/sxpe-r222
+AGDR	Sagmatias cruciger	10.57748/f3j0-pp92	assembly	Check assembly level, kaitiaki permissions and data access process.	https://doi.org/10.57748/f3j0-pp92
+AGDR	Zeus faber	10.57748/cf0y-hh50	assembly	Check assembly level, kaitiaki permissions and data access process.	https://doi.org/10.57748/cf0y-hh50
+Adelaide Figshare	Hydrophis curtus	10.25909/23557194.v1	Chromosome-scale claim in paper	Shared hydrophis-data.tar.gz. Check archive members and correspondence to INSDC JAWKAS000000000 (West).	https://doi.org/10.25909/23557194.v1
+Adelaide Figshare	Hydrophis major	10.25909/23557194.v1	Chromosome-scale claim in paper	Shared hydrophis-data.tar.gz. Check archive members and correspondence to INSDC.	https://doi.org/10.25909/23557194.v1
+Adelaide Figshare	Hydrophis ornatus	10.25909/23557194.v1	Chromosome-scale claim in paper	Shared hydrophis-data.tar.gz. Check archive members and correspondence to INSDC JAWKAR000000000.	https://doi.org/10.25909/23557194.v1
+Auburn AUrora	Sceloporus undulatus	10.35099/aurora-59	chromosome-level	Verification page. Confirm files and INSDC release.	https://doi.org/10.35099/aurora-59
+BCO-DMO	Kelletia kelletii	10.26008/1912/bco-dmo.945292.1	assembly	Distinguish genomic scaffolds from transcripts.	https://doi.org/10.26008/1912/bco-dmo.945292.1
+CNSA	Schedorhinotermes magnus	10.26036/cnp0009996	chromosome-level	Project record only. Locate CNA assembly metadata before counting.	https://doi.org/10.26036/cnp0009996
+CSIRO Data Access Portal	Liopholis kintorei	10.25919/jqsd-9888	assembly	Observe Indigenous data governance statement. Contiguity alone does not establish level.	https://doi.org/10.25919/jqsd-9888
+CSIRO Data Access Portal	Solenopsis geminata	10.25919/rqp2-dv42	assembly	Verify release and level.	https://doi.org/10.25919/rqp2-dv42
+Cambridge Apollo	Diplotaxodon limnothrissa	10.17863/cam.117242	chromosome-level	Check fDipLim2.1 against the released accession.	https://doi.org/10.17863/cam.117242
+Eawag	Coregonus sp. Balchen	10.25678/00034t	chromosome-level	Verification page. Resolve taxon before comparison.	https://doi.org/10.25678/00034t
+Glasgow Enlighten	Zootoca vivipara	10.5525/gla.researchdata.1005	chromosome-level	Archive contents unverified. Check UG_Zviv_1.	https://doi.org/10.5525/gla.researchdata.1005
+ScienceDB	Asiophrida xanthospilota	10.57760/sciencedb.j00139.00247	Chromosome-level	Verify species, file inventory and deposit terms.	https://doi.org/10.57760/sciencedb.j00139.00247
+ScienceDB	Bibio rufiventris	10.57760/sciencedb.29850	Chromosome-Level	Verify species, file inventory and deposit terms.	https://doi.org/10.57760/sciencedb.29850
+ScienceDB	Campoletis chlorideae	10.57760/sciencedb.44597	chromosome-level	Verify species, file inventory and deposit terms.	https://doi.org/10.57760/sciencedb.44597
+ScienceDB	Condylostylus bifilus	10.57760/sciencedb.40799	Chromosome-level	Verify species, file inventory and deposit terms.	https://doi.org/10.57760/sciencedb.40799
+ScienceDB	Cyprinus multitaeniatus	10.57760/sciencedb.01bw7	Chromosome-level	Verify species, file inventory and deposit terms.	https://doi.org/10.57760/sciencedb.01bw7
+ScienceDB	Hemiculter leucisculus	10.57760/sciencedb.35409	chromosome-scale	Verify species, file inventory and deposit terms.	https://doi.org/10.57760/sciencedb.35409
+ScienceDB	Hirondellea gigas	10.57760/sciencedb.33638	chromosome-level	Verify species, file inventory and deposit terms.	https://doi.org/10.57760/sciencedb.33638
+ScienceDB	Latrodectus tredecimguttatus	10.57760/sciencedb.0160m	chromosome-level	Verify species, file inventory and deposit terms.	https://doi.org/10.57760/sciencedb.0160m
+ScienceDB	Pardosa agraria	10.57760/sciencedb.11582	chromosome-scale	Verify species, file inventory and deposit terms.	https://doi.org/10.57760/sciencedb.11582
+ScienceDB	Pardosa laura	10.57760/sciencedb.07565	chromosome-scale	Verify species, file inventory and deposit terms.	https://doi.org/10.57760/sciencedb.07565
+ScienceDB	Polypterus endlicherii	10.57760/sciencedb.44795	Chromosome-level	Verify species, file inventory and deposit terms.	https://doi.org/10.57760/sciencedb.44795
+ScienceDB	Propomacrus davidi	10.57760/sciencedb.014hs	chromosome-level	Verify species, file inventory and deposit terms.	https://doi.org/10.57760/sciencedb.014hs
+ScienceDB	Rhinolophus pusillus	10.57760/sciencedb.38705	T2T	Verify species, file inventory and deposit terms.	https://doi.org/10.57760/sciencedb.38705
+ScienceDB	Trapezia formosa	10.57760/sciencedb.42673	chromosome level	Verify species, file inventory and deposit terms.	https://doi.org/10.57760/sciencedb.42673
+ScienceDB	Trapezia rufopunctata	10.57760/sciencedb.42673	chromosome level	Verify species, file inventory and deposit terms.	https://doi.org/10.57760/sciencedb.42673
+ScienceDB	Trapezia septata	10.57760/sciencedb.42673	chromosome level	Verify species, file inventory and deposit terms.	https://doi.org/10.57760/sciencedb.42673
+Zenodo	Aphis fabae	10.5281/zenodo.5908005	Chromosome, v2, 368.3 Mb	Table 1 in Aphidinae resource. Check Frozen_release.zip against BIPAA and INSDC by version.	https://doi.org/10.5281/zenodo.5908005
+Zenodo	Aphis gossypii	10.5281/zenodo.5908005	Chromosome, v1, 350.5 Mb	Table 1 in Aphidinae resource. Check Frozen_release.zip against BIPAA and INSDC by version.	https://doi.org/10.5281/zenodo.5908005
+Zenodo	Brevicoryne brassicae	10.5281/zenodo.5908005	Chromosome, v2, 355.6 Mb	Table 1 in Aphidinae resource. Check Frozen_release.zip against BIPAA and INSDC by version.	https://doi.org/10.5281/zenodo.5908005
+Zenodo	Macrosiphum albifrons	10.5281/zenodo.5908005	Chromosome, v1, 553.6 Mb	Table 1 in Aphidinae resource. Check Frozen_release.zip against BIPAA and INSDC by version.	https://doi.org/10.5281/zenodo.5908005
+Zenodo	Phorodon humuli	10.5281/zenodo.5908005	Chromosome, v2, 329.9 Mb	Table 1 in Aphidinae resource. Check Frozen_release.zip against BIPAA and INSDC by version.	https://doi.org/10.5281/zenodo.5908005
+Zenodo	Rhopalosiphum padi	10.5281/zenodo.5908005	Chromosome, v1, 316.1 Mb	Table 1 in Aphidinae resource. Check Frozen_release.zip against BIPAA and INSDC by version.	https://doi.org/10.5281/zenodo.5908005
+Zenodo	Sitobion avenae	10.5281/zenodo.5908005	Chromosome, v2.1, 369 Mb	Table 1 in Aphidinae resource. Check Frozen_release.zip against BIPAA and INSDC by version.	https://doi.org/10.5281/zenodo.5908005
+Zenodo	Sitobion miscanthi	10.5281/zenodo.5908005	Chromosome, v2, 403.1 Mb	Table 1 in Aphidinae resource. Check Frozen_release.zip against BIPAA and INSDC by version.	https://doi.org/10.5281/zenodo.5908005

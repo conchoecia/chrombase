@@ -22,7 +22,9 @@ Not covered yet. In December 2026 each of these was listed through its public in
 | Bioplatforms Australia | 2, both due in INSDC | downloads need a login | no reader |
 | CNGB CNSA | not measurable: no bulk metadata | anonymous FTP, file names only | ask CNGB for an export |
 
-Zenodo, Dryad and ScienceDB hold assemblies too and were not measured. Taxon portals that refused automated reading (InsectBase, LepBase, reefgenomics, Echinobase, ANISEED and others) need a manual look. GigaDB and BIPAA also hold 28 chromosome-level assemblies that NCBI files only at scaffold or contig level. In DNA Zoo, the six assemblies under `Preliminary/` (DNA Zoo marks them unfinished) and the older annotations under `annotations/` are skipped; two species have an annotation only there (*Mesocricetus auratus*, *Chinchilla*). Ensembl, UCSC GenArk, ENA and DDBJ are not read because they hold INSDC assemblies.
+The [animal genome source survey](../validation/genome_sources/README.md) lists public files and assembly metadata for JGI, OceanOmics, specialist portals and research repositories. The [site log](../validation/genome_sources/SITES.md) records where to look and what each check established. The [search guide](../validation/genome_sources/SEARCH.md) explains how to find new repositories, check access and compare releases with a current NCBI listing. The survey leaves the build unchanged.
+
+GigaDB and BIPAA also hold 28 chromosome-level assemblies that NCBI files only at scaffold or contig level. In DNA Zoo, the six assemblies under `Preliminary/` (DNA Zoo marks them unfinished) and the older annotations under `annotations/` are skipped; two species have an annotation only there (*Mesocricetus auratus*, *Chinchilla*). Ensembl, UCSC GenArk, ENA and DDBJ are not read because they hold INSDC assemblies.
 
 ## Steps
 
