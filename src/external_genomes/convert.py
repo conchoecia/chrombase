@@ -21,6 +21,7 @@ import io
 import json
 import lzma
 import re
+import zlib
 from collections import defaultdict
 from pathlib import Path
 
@@ -29,7 +30,7 @@ from nuclear import exclusion
 
 ORGANELLE = re.compile(r"mito|chrM\b|^MT$|^mt\b|_mt$|chloroplast|plastid|apicoplast|kinetoplast", re.I)
 _CHR_NAME = re.compile(
-    r"(?:^|[_.|-])(?:chr(?:omosome)?|lg|linkage[_-]?group|pseudo[_-]?chr(?:omosome)?|super[_-]?scaffold)"
+    r"(?:^|[_.|-])(?:chr(?:omosome)?|lg|linkage[_-]?group|pseudo[_-]?chr(?:omosome)?|super(?:[_-]?scaffold)?)"
     r"[_.-]?(\d{1,3}[A-Za-z]?|[XYZWUV]\d{0,2}|[IVX]{1,6}|[A-Z])$", re.I)
 _BARE_CHR = re.compile(r"^(?:\d{1,3}[A-Za-z]?|[XYZW]\d{0,2})$")
 _NOT_CHR = re.compile(r"random|unloc|unplaced|^chrun|^un\b|_un_|contig|ctg|fragment|debris|alt|hap2", re.I)
@@ -133,6 +134,8 @@ def call_chromosomes(records, source="", chromosome_count=None):
             chosen, method = _size_break(by_size), "a break in sequence sizes"
             if not chosen:                         # a weaker drop (3-fold), still holding MIN_SHARE of the assembly
                 chosen, method = _size_break(by_size, min_ratio=3.0), "a 3-fold break in sequence sizes"
+            if not chosen:                         # a 2.5-fold drop with nearly all of the assembly above it
+                chosen, method = _size_break(by_size, min_ratio=2.5, min_share=0.95), "a 2.5-fold break in sequence sizes"
             if not chosen:
                 raise ConversionError("chromosomes could not be identified from names, a stated count or sizes")
             warnings.append("chromosomes were called from sizes alone; check before use")
@@ -152,14 +155,14 @@ def call_chromosomes(records, source="", chromosome_count=None):
     return calls, method, warnings
 
 
-def _size_break(by_size, max_chromosomes=200, min_ratio=5.0):
-    """The longest sequences above the first drop in length of min_ratio or more, if they hold MIN_SHARE."""
+def _size_break(by_size, max_chromosomes=200, min_ratio=5.0, min_share=MIN_SHARE):
+    """The longest sequences above the first drop in length of min_ratio or more, if they hold min_share."""
     lengths = [r[2] for r in by_size]
     total = sum(lengths)
     running = 0
     for i in range(min(len(lengths) - 1, max_chromosomes)):
         running += lengths[i]
-        if lengths[i] >= min_ratio * lengths[i + 1] and running >= MIN_SHARE * total:
+        if lengths[i] >= min_ratio * lengths[i + 1] and running >= min_share * total:
             return {r[0] for r in by_size[:i + 1]}
     return set()
 
@@ -424,7 +427,9 @@ def convert(catalog_id, genome, out_dir, gff=None, protein=None, source="", chro
     if gff:
         try:
             report.update(_annotate(accession, genome, gff, protein, kept, out, warnings))
-        except ConversionError as error:           # the genome is still usable without its annotation
+        except (ConversionError, EOFError, gzip.BadGzipFile, zlib.error) as error:   # the genome is still usable
+            if not isinstance(error, ConversionError):                              # without its annotation
+                error = ConversionError(f"the annotation file cannot be read to its end ({error})")
             for suffix in (".gff", ".pep"):
                 (out / f"{accession}{suffix}").unlink(missing_ok=True)
             warnings.append(f"annotation not used: {error}")

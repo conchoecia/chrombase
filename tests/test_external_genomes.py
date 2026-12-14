@@ -74,6 +74,7 @@ def test_levels_counts_and_insdc_mentions():
     assert catalog.claimed_chromosome_count("98.25% of the bases are anchored to 14 chromosomes") == 14
     assert catalog.claimed_chromosome_count("24 chromosomes and 2 sex chromosomes") is None   # ambiguous
     assert catalog.claimed_chromosome_count("assigned into 19 pseudo-chromosomes") == 19
+    assert catalog.claimed_chromosome_count("95.33% of the sequences anchored to 31 pseudomolecules") == 31
     assert catalog.insdc_mentions("Deposited as GCA_012345678.1 (PRJNA123456, SAMN0001); WGS JAKXYZ000000000") == \
         ["GCA_012345678.1", "PRJNA123456", "SAMN0001", "JAKXYZ000000000"]
     assert catalog.haploid_from_karyotype("2n=38") == 19
@@ -311,6 +312,21 @@ def test_convert_takes_bare_chromosome_names(tmp_path):
     numbered.write_text(fasta_text([(str(i), seq(1000, i)) for i in range(1, 9)]))
     with pytest.raises(convert.ConversionError):
         convert.convert("FIGSHARE:4.1", numbered, tmp_path / "numbered")
+
+
+def test_convert_takes_curated_super_names_and_a_weaker_size_break(tmp_path):
+    curated = tmp_path / "vgp.fa"                                 # VGP and Sanger curation names chromosomes SUPER_N
+    curated.write_text(fasta_text([("SUPER_1", seq(3000, 1)), ("SUPER_Z", seq(2500, 2)), ("SUPER_2", seq(2000, 3)),
+                                   ("SUPER_2_unloc_1", seq(300, 4)), ("Scaffold_83", seq(2000, 5))]))
+    report = convert.convert("GENOMEARK:bTest1.hap1", curated, tmp_path / "vgp")
+    rows = tsv(tmp_path / "vgp" / "GENOMEARK_bTest1.hap1.scaffold_df.chr.tsv")
+    assert report["chromosome_call"] == "sequence names" and [r["chr_name"] for r in rows] == ["1", "Z", "2"]
+
+    graded = tmp_path / "graded.fa"                               # bird-like: no 3-fold drop, but little left below
+    graded.write_text(fasta_text([(f"s{i}", seq(1000 * (10 - i), i)) for i in range(1, 8)]
+                                 + [("s8", seq(1100, 8)), ("s9", seq(900, 9))]))
+    report = convert.convert("DNAZOO:Testus_avis", graded, tmp_path / "graded")
+    assert report["chromosome_call"] == "a 2.5-fold break in sequence sizes" and report["chromosomes"] == 7
 
 
 def test_convert_refuses_what_it_cannot_call(tmp_path):
@@ -632,3 +648,22 @@ def test_genomeark_keeps_one_row_when_a_renamed_species_has_two_pages():
     kept = genomeark.one_per_assembly([old, new])
     assert len(kept) == 1 and kept[0]["organism_name"] == "Ammospiza maritima"
     assert "Ammodramus maritimus" in kept[0]["notes"]
+
+
+def test_near_chromosome_scale_is_not_a_chromosome_claim():
+    from external_genomes.catalog import CHROMOSOME_CLAIM
+    assert CHROMOSOME_CLAIM.search("A chromosome-scale genome assembly of the caddisfly")
+    for title in ("A Near-Chromosome Scale Genome Assembly of the Gemsbok", "Near chromosome-level assembly",
+                  "Near-chromosomal de novo assembly", "a nearly chromosome-level genome"):
+        assert not CHROMOSOME_CLAIM.search(title), title
+
+
+def test_convert_keeps_the_genome_when_the_annotation_file_is_cut_short(tmp_path):
+    genome = tmp_path / "g.fa"
+    genome.write_text(fasta_text([("chr1", seq(3000, 1)), ("chr2", seq(2000, 2)), ("ctg9", seq(100, 3))]))
+    whole = gzip.compress(("chr1\tx\tgene\t1\t300\t.\t+\t.\tID=g1\n" * 2000).encode())
+    gff = tmp_path / "cut.gff3.gz"
+    gff.write_bytes(whole[: len(whole) // 2])
+    report = convert.convert("DNAZOO:Testus_cut", genome, tmp_path / "out", gff=gff)
+    assert report["chromosomes"] == 2 and "cannot be read to its end" in report["annotation_dropped"]
+    assert not (tmp_path / "out" / "DNAZOO_Testus_cut.gff").exists()
