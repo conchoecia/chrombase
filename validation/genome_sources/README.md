@@ -381,6 +381,8 @@ chromosome-scale duplicates. The 0.05% total-length test needs a base count.
 `reported_mb` is a rounded claim and `genome_bytes` describes a file. Neither
 is used as `total_length`. Check version aliases, linked projects and provenance
 manually before counting a candidate. A missing match alone does not prove novelty.
+See [Count overlap and gaps](SEARCH.md#count-overlap-and-gaps) for how to
+count archive pairs, repeated listings and species coverage.
 
 **Field guide.** Empty cells indicate missing or unverified information.
 `level` records the source claim, with ambiguous drafts left blank.

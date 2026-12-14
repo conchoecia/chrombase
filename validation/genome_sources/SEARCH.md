@@ -11,6 +11,7 @@ illustrates additional search routes.
 - [Check a deposit without downloading sequence](#check-a-deposit-without-downloading-sequence)
 - [Work through a public object store](#work-through-a-public-object-store)
 - [Resolve versions and duplicates](#resolve-versions-and-duplicates)
+- [Count overlap and gaps](#count-overlap-and-gaps)
 - [Prepare an authorized download](#prepare-an-authorized-download)
 - [Update the log](#update-the-log)
 
@@ -368,6 +369,51 @@ separate from these public tables. Use [Chrombase's duplicate rules](../../docs/
    identity. Check sample, sex, ploidy, contig and chromosome counts, linked
    deposits, version history and the publication. A missing identifier or
    incomplete file list leaves the comparison open.
+
+## Count overlap and gaps
+
+Choose a taxon, a date and an assembly level before counting. Report the
+number of sources with eligible records separately from the number of
+sites searched. A search route, a file, an assembly and a species each
+answer a different question.
+
+1. **Count current NCBI assemblies.** Keep one row per versioned accession
+   with [current status](https://www.ncbi.nlm.nih.gov/datasets/docs/v2/data-processing/policies-annotation/genome-processing/version-status/).
+   Keep previous and suppressed versions in a separate lookup for older
+   portal links. For a chromosome-scale comparison, include Chromosome
+   and Complete Genome. State any taxon or size exclusions on each side.
+2. **Combine explicit archive pairs.** Use the paired accession in the
+   [NCBI assembly report](https://www.ncbi.nlm.nih.gov/datasets/docs/v2/reference-docs/data-reports/genome-assembly/).
+   When both selected records point to one another, count that GenBank
+   and RefSeq pair once. Count a lone in-scope member once. Review
+   nonreciprocal links and conflicting taxon labels. Matching digits in
+   accessions are insufficient. Pairing identifies an archive relationship
+   and does not guarantee identical sequences.
+3. **Group repeated releases.** Filter the external records by their own
+   level evidence. Keep ungraded leads separate. Merge listings with a
+   shared versioned assembly identifier, a verified file checksum or
+   documented evidence of the same release and haplotype. Keep member
+   IDs and the reason for each merge. Keep different releases, specimens
+   and haplotypes separate. A project or matching total length alone is
+   insufficient to merge records.
+4. **Assign one outcome per external group.** Separate matches to current
+   accessions from broader identifier matches, chromosome-length matches
+   and probable total-length matches. For candidates distinguish a species
+   with no current NCBI assembly from one with only a scaffold or contig
+   assembly. Keep unresolved builds of represented species and conflicting
+   labels in a review queue.
+
+Check that matches, candidates and unresolved groups sum to the grouped
+external inventory. Several external groups can point to one NCBI assembly.
+Subtracting matched external groups from the NCBI total would then
+undercount the assemblies seen only at NCBI.
+
+To measure **species coverage**, resolve labels to species taxon IDs,
+review accession conflicts and set aside unresolved labels. Form separate
+sets of eligible NCBI and external IDs. Report their intersection and each
+set difference. Repeat the comparison at all stated levels separately.
+An external chromosome-scale assembly can fill a gap even if NCBI holds
+its draft. Never add the two comparisons together.
 
 ## Prepare an authorized download
 
