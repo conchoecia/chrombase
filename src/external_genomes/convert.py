@@ -21,6 +21,7 @@ import io
 import json
 import lzma
 import re
+import zlib
 from collections import defaultdict
 from pathlib import Path
 
@@ -29,12 +30,15 @@ from nuclear import exclusion
 
 ORGANELLE = re.compile(r"mito|chrM\b|^MT$|^mt\b|_mt$|chloroplast|plastid|apicoplast|kinetoplast", re.I)
 _CHR_NAME = re.compile(
-    r"(?:^|[_.|-])(?:chr(?:omosome)?|lg|linkage[_-]?group|pseudo[_-]?chr(?:omosome)?|super[_-]?scaffold)"
+    r"(?:^|[_.|-])(?:chr(?:omosome)?|lg|linkage[_-]?group|pseudo[_-]?chr(?:omosome)?|super(?:[_-]?scaffold)?)"
     r"[_.-]?(\d{1,3}[A-Za-z]?|[XYZWUV]\d{0,2}|[IVX]{1,6}|[A-Z])$", re.I)
+_BARE_CHR = re.compile(r"^(?:\d{1,3}[A-Za-z]?|[XYZW]\d{0,2})$")
 _NOT_CHR = re.compile(r"random|unloc|unplaced|^chrun|^un\b|_un_|contig|ctg|fragment|debris|alt|hap2", re.I)
 _GWH_DESC = re.compile(r"^(Chromosome|Linkage Group|Plasmid|Mitochondrion|Chloroplast)\s*(\S*)", re.I)
 MIN_BREAK = 2.0          # smallest chromosome / largest other sequence, for a call made from sizes
 MIN_SHARE = 0.70         # the chromosomes must hold this share of the assembly
+CHROMOSOME_ONLY_MAX = 100              # a file this short with no sequence under the minimum holds only chromosomes
+CHROMOSOME_ONLY_MIN_BP = 1_000_000
 
 
 class ConversionError(ValueError):
@@ -112,6 +116,10 @@ def call_chromosomes(records, source="", chromosome_count=None):
     else:
         named = {n: m.group(1) for n, _, _ in nuclear
                  if (m := _CHR_NAME.search(n)) and not _NOT_CHR.search(n)}
+        if not named:                              # bare names: 1, 2, ... 38, Z, W
+            bare = {n: n for n, _, _ in nuclear if _BARE_CHR.match(n)}
+            numbered_scaffolds = len(bare) == len(nuclear) and min(r[2] for r in nuclear) < CHROMOSOME_ONLY_MIN_BP
+            named = bare if len(bare) >= 5 and not numbered_scaffolds else {}
         by_size = sorted(nuclear, key=lambda r: -r[2])
         if named and len(named) <= 200:
             chosen, method = set(named), "sequence names"
@@ -119,8 +127,15 @@ def call_chromosomes(records, source="", chromosome_count=None):
                 warnings.append(f"{len(chosen)} sequences are named as chromosomes; the source states {chromosome_count}")
         elif chromosome_count and chromosome_count <= len(by_size):
             chosen, method = {r[0] for r in by_size[:chromosome_count]}, "the stated number of longest sequences"
+        elif len(by_size) <= CHROMOSOME_ONLY_MAX and by_size[-1][2] >= CHROMOSOME_ONLY_MIN_BP:
+            chosen, method = {r[0] for r in by_size}, "every sequence (a file of chromosomes only)"
+            warnings.append(f"all {len(by_size)} sequences were taken as chromosomes: the file has no small sequences")
         else:
             chosen, method = _size_break(by_size), "a break in sequence sizes"
+            if not chosen:                         # a weaker drop (3-fold), still holding MIN_SHARE of the assembly
+                chosen, method = _size_break(by_size, min_ratio=3.0), "a 3-fold break in sequence sizes"
+            if not chosen:                         # a 2.5-fold drop with nearly all of the assembly above it
+                chosen, method = _size_break(by_size, min_ratio=2.5, min_share=0.95), "a 2.5-fold break in sequence sizes"
             if not chosen:
                 raise ConversionError("chromosomes could not be identified from names, a stated count or sizes")
             warnings.append("chromosomes were called from sizes alone; check before use")
@@ -140,14 +155,14 @@ def call_chromosomes(records, source="", chromosome_count=None):
     return calls, method, warnings
 
 
-def _size_break(by_size, max_chromosomes=200, min_ratio=5.0):
-    """The longest sequences above the first drop in length of min_ratio or more, if they hold MIN_SHARE."""
+def _size_break(by_size, max_chromosomes=200, min_ratio=5.0, min_share=MIN_SHARE):
+    """The longest sequences above the first drop in length of min_ratio or more, if they hold min_share."""
     lengths = [r[2] for r in by_size]
     total = sum(lengths)
     running = 0
     for i in range(min(len(lengths) - 1, max_chromosomes)):
         running += lengths[i]
-        if lengths[i] >= min_ratio * lengths[i + 1] and running >= MIN_SHARE * total:
+        if lengths[i] >= min_ratio * lengths[i + 1] and running >= min_share * total:
             return {r[0] for r in by_size[:i + 1]}
     return set()
 
@@ -346,6 +361,35 @@ def write_annotation(accession, transcripts, sequences, gff_out, pep_out):
 
 # ----------------------------------------------------------------------------- main entry
 
+def _annotate(accession, genome, gff, protein, kept, out, warnings):
+    """Write <accession>.gff and .pep for the transcripts on the kept chromosomes; returns report fields."""
+    keep = {r["genbank_accession"] for r in kept}
+    transcripts = read_annotation(gff)
+    on_chromosomes = {k: v for k, v in transcripts.items() if v["seqid"] in keep}
+    sequences, how = {}, ""
+    if protein:
+        proteins, protein_aliases = read_proteins(protein)
+        matched = match_proteins(on_chromosomes, proteins, protein_aliases)
+        share = len(matched) / max(1, len(on_chromosomes))
+        if share >= 0.9:
+            sequences = {tid: proteins[pid] for tid, pid in matched.items()}
+            how = f"protein FASTA, {len(matched)} of {len(on_chromosomes)} transcripts matched by name"
+        else:
+            warnings.append(f"only {share:.0%} of transcripts matched a protein in the FASTA; "
+                            "proteins were translated from the CDS instead")
+    if not sequences:
+        sequences = translate_transcripts(genome, on_chromosomes, keep)
+        how = how or f"translated from the CDS of {len(sequences)} transcripts"
+    n, stops = write_annotation(accession, on_chromosomes, sequences,
+                                out / f"{accession}.gff", out / f"{accession}.pep")
+    if not n:
+        raise ConversionError("the annotation has no CDS on the chromosome-scale sequences")
+    if stops:
+        warnings.append(f"{stops} proteins have internal stop codons (written as X)")
+    return dict(annotation_transcripts=len(transcripts), proteins_on_chromosomes=n, proteins_from=how,
+                internal_stops=stops)
+
+
 def convert(catalog_id, genome, out_dir, gff=None, protein=None, source="", chromosome_count=None,
             organism="", threads=2):
     accession = file_accession(catalog_id)
@@ -381,30 +425,14 @@ def convert(catalog_id, genome, out_dir, gff=None, protein=None, source="", chro
               "total_bp": int(sum(r[2] for r in records)), "chromosome_call": method,
               "chromosome_count_stated": chromosome_count, "warnings": warnings}
     if gff:
-        keep = {r["genbank_accession"] for r in kept}
-        transcripts = read_annotation(gff)
-        on_chromosomes = {k: v for k, v in transcripts.items() if v["seqid"] in keep}
-        sequences, how = {}, ""
-        if protein:
-            proteins, protein_aliases = read_proteins(protein)
-            matched = match_proteins(on_chromosomes, proteins, protein_aliases)
-            share = len(matched) / max(1, len(on_chromosomes))
-            if share >= 0.9:
-                sequences = {tid: proteins[pid] for tid, pid in matched.items()}
-                how = f"protein FASTA, {len(matched)} of {len(on_chromosomes)} transcripts matched by name"
-            else:
-                warnings.append(f"only {share:.0%} of transcripts matched a protein in the FASTA; "
-                                "proteins were translated from the CDS instead")
-        if not sequences:
-            sequences = translate_transcripts(genome, on_chromosomes, keep)
-            how = how or f"translated from the CDS of {len(sequences)} transcripts"
-        n, stops = write_annotation(accession, on_chromosomes, sequences,
-                                    out / f"{accession}.gff", out / f"{accession}.pep")
-        if not n:
-            raise ConversionError("the annotation has no CDS on the chromosome-scale sequences")
-        if stops:
-            warnings.append(f"{stops} proteins have internal stop codons (written as X)")
-        report.update(annotation_transcripts=len(transcripts), proteins_on_chromosomes=n, proteins_from=how,
-                      internal_stops=stops)
+        try:
+            report.update(_annotate(accession, genome, gff, protein, kept, out, warnings))
+        except (ConversionError, EOFError, gzip.BadGzipFile, zlib.error) as error:   # the genome is still usable
+            if not isinstance(error, ConversionError):                              # without its annotation
+                error = ConversionError(f"the annotation file cannot be read to its end ({error})")
+            for suffix in (".gff", ".pep"):
+                (out / f"{accession}{suffix}").unlink(missing_ok=True)
+            warnings.append(f"annotation not used: {error}")
+            report["annotation_dropped"] = str(error)
     (out / f"{accession}.conversion.json").write_text(json.dumps(report, indent=2) + "\n")
     return report

@@ -11,18 +11,11 @@ The scrape reads NCBI's listing, which holds everything deposited in INSDC (NCBI
 | Genome Warehouse (GWH), CNCB-NGDC | the animal folder index on the download server; the public assembly API for unversioned accessions; the assembly page for versioned ones and for every chromosome-level assembly | Requests are spaced and cached; the server is slow (about 4 s a page), so a full run takes hours. Trinity transcriptome folders are skipped. Submitter contact details are never read. |
 | DNA Zoo | the public bucket listing and each folder's `README.json`; the Juicebox `.assembly` layout for chromosome lengths | Listed through the Wasabi endpoint; the AWS endpoint refuses object reads. `derived_from` is the INSDC draft each Hi-C assembly was built on. |
 | figshare | the search API (`QUERIES` in `src/external_genomes/figshare.py`), keeping hits whose titles mention a genome, assembly or chromosome, then each item's metadata and file list | No assembly metadata: level, chromosome count and species are read from the title, description and tags, and marked as such. figshare returns at most 10,000 hits per query; the log says when a query reached that limit. figshare blocks a client for some minutes after a few hundred requests (403 for every request). Items are read one at a time (`--interval 2` is gentle). After 25 refusals in a row the run waits ten minutes and goes back to the first refused item. A rerun continues from the cache. |
+| GigaDB | the public API: every dataset DOI, then each dataset's samples (NCBI taxids), files, papers and accessions | One row per species whose genome FASTA the dataset shares. In a dataset of several species, a species gets only the files its name ties to. GigaDB's own file types keep protein and CDS FASTAs out of the genome choice; the GFF and proteins are paired with the chosen genome by file name. Level comes from the title, description or file (a file named only `chr` is marked "name only"); "near-chromosome scale" is not taken as a claim. CC0. The API answers about one dataset in 4 s. |
+| GenomeArk (VGP) | the species pages of the GenomeArk website (GitHub `genomeark/genomeark.github.io`, folder `_genomeark/`), which give each assembly's S3 URL, version folder, length, date and the GenBank accessions per ToLID | One row per individual: its curated release (`assembly_curated`), else its newest assembly, which gets no level. The first haplotype or primary is the genome. NCBI assembly names carry the ToLID, so the duplicate check matches them. Rows without a GenBank accession fall under the VGP data use policy: genome-wide analyses are reserved to the producers until publication. |
+| Listed by hand | `data/external_genomes_listed.tsv` | BIPAA's chromosome-scale arthropod assemblies (level inferred from the sequence lengths in its genome browser; BIPAA states no licence), the Dryad *Kallima inachus* genome (CC0), and the two OIST phased coral assemblies, which have no file URL because the OIST portal was unavailable. |
 
-Not covered yet. In December 2026 each of these was listed through its public interface and compared with NCBI by species and, where possible, by accession or total length. Counts are chromosome-scale animal assemblies with no copy in NCBI:
-
-| Repository | Not in NCBI | Access | Verdict |
-|---|---|---|---|
-| GigaDB | 27 (7 species absent from NCBI) | open JSON API, CC0 | import once; no reader |
-| VGP GenomeArk | 19 final curated (6 species without a chromosome-level NCBI assembly) | public S3 bucket | small reader; producers reserve genome-wide analyses until publication |
-| BIPAA (agroecosystem arthropods) | 13, mostly aphids (3 species absent) | open folders; some species need an account; no licence stated | add by hand after asking |
-| Bioplatforms Australia | 2, both due in INSDC | downloads need a login | no reader |
-| CNGB CNSA | not measurable: no bulk metadata | anonymous FTP, file names only | ask CNGB for an export |
-
-Zenodo, Dryad and ScienceDB hold assemblies too and were not measured. Taxon portals that refused automated reading (InsectBase, LepBase, reefgenomics, Echinobase, ANISEED and others) need a manual look. GigaDB and BIPAA also hold 28 chromosome-level assemblies that NCBI files only at scaffold or contig level. In DNA Zoo, the six assemblies under `Preliminary/` (DNA Zoo marks them unfinished) and the older annotations under `annotations/` are skipped; two species have an annotation only there (*Mesocricetus auratus*, *Chinchilla*). Ensembl, UCSC GenArk, ENA and DDBJ are not read because they hold INSDC assemblies.
+Not covered yet: CNGB's CNSA has no public route to its assembly metadata in bulk; Zenodo, ScienceDB and other Dryad deposits are not searched; Bioplatforms Australia's two chromosome-scale animal assemblies need a login and are due in INSDC. Taxon portals were checked in December 2026 (InsectBase, LepBase, Echinobase, SIMRbase, reefgenomics, PlanMine, ANISEED): they mirror INSDC or offer older drafts, apart from the OIST corals listed by hand. In DNA Zoo, the six assemblies under `Preliminary/` (DNA Zoo marks them unfinished) and the older annotations under `annotations/` are skipped; two species have an annotation only there (*Mesocricetus auratus*, *Chinchilla*). Ensembl, UCSC GenArk, ENA and DDBJ are not read because they hold INSDC assemblies.
 
 ## Steps
 
@@ -31,14 +24,18 @@ S=scripts/external_genomes.py
 python3 $S catalog --source gwh      --cache cache/ --out gwh.tsv
 python3 $S catalog --source dnazoo   --cache cache/ --out dnazoo.tsv
 python3 $S catalog --source figshare --cache cache/ --out figshare.tsv
-python3 $S taxonomy --taxdump taxdump/ --out catalog.tsv gwh.tsv dnazoo.tsv figshare.tsv
+python3 $S catalog --source gigadb    --cache cache/ --out gigadb.tsv
+python3 $S catalog --source genomeark --cache cache/ --out genomeark.tsv
+python3 $S catalog --source listed    --cache cache/ --out listed.tsv
+python3 $S taxonomy --taxdump taxdump/ --out catalog.tsv gwh.tsv dnazoo.tsv figshare.tsv gigadb.tsv genomeark.tsv listed.tsv
 python3 $S lengths  --cache cache/ --catalog catalog.tsv --out dnazoo_lengths.tsv
 python3 $S dedup    --catalog catalog.tsv --taxdump taxdump/ \
     --ncbi-listing input/33208_<date>.tsv --chromosome-map output/33208_<date>_chromosome_map.tsv \
     --lengths dnazoo_lengths.tsv --out checked.tsv
 python3 $S papers   --catalog checked.tsv --cache cache/ --out checked_papers.tsv
 python3 $S export   --catalog checked_papers.tsv --source GWH --out gwh_database.tsv
-python3 $S fetch    --catalog checked.tsv --id FIGSHARE:35275384.1 --cache cache/ --store store/ --client-label <machine>
+python3 $S fetch    --catalog checked.tsv --candidates --workers 2 --cache cache/ --store store/ --client-label <machine>
+python3 $S convert  --catalog checked.tsv --candidates --store store/ --out-dir converted/ --workers 3
 python3 $S convert  --accession FIGSHARE:35275384.1 --genome store/figshare/FIGSHARE_35275384.1/<genome> \
     --gff store/figshare/FIGSHARE_35275384.1/<gff> --protein store/figshare/FIGSHARE_35275384.1/<protein> \
     --source figshare --chromosome-count 14 --out-dir converted/
@@ -89,6 +86,8 @@ Species are compared as NCBI's taxonomy names them, so a row is `new_species` wh
 
 `selection` puts NCBI first. A duplicate or an older version is replaced by the NCBI copy or the newer version. For a species NCBI already has at chromosome level, NCBI's assembly is used, and the external one is kept only as a possible second assembly. Only species that NCBI has below chromosome level, or not at all, are candidates. A row whose taxid names only a genus is set aside (`genus_only`), even when the taxid comes from the source. GWH lists some assemblies both unversioned and as `.1`; only the newest version is checked (`older_version`).
 
+A WGS master accession such as `JBWDIK000000000` names its WGS project, so it matches the listing's `JBWDIK01`. When a candidate names an INSDC assembly or WGS project that the NCBI listing does not hold, its `selection` reads "candidate, but check first". INSDC holds some deposits until the paper appears: a Zenodo record for the pomfret *Pampus chinensis* states that its FASTA is the one submitted as `JBWDIK000000000`, which NCBI did not yet list in December 2026. A withdrawn or replaced accession looks the same.
+
 `other_source_matches` lists rows from another external source with the same species and total length, the same assembly shared twice.
 
 ## Conversion
@@ -104,11 +103,23 @@ Species are compared as NCBI's taxonomy names them, so a row is `new_species` wh
 An NCBI sequence report says which sequences are chromosomes; an external FASTA does not. The call is made in this order, and recorded for each sequence:
 
 1. **GWH headers.** GWH writes the molecule into each header (`Chromosome 1`, `Mitochondrion`).
-2. **Sequence names.** `chr1`, `Chr_X`, `LG3`, `chromosome_2`, `Superscaffold_4` and the like count as chromosomes, but not `random`, `unplaced`, `Un` or `contig` names.
+2. **Sequence names.** `chr1`, `Chr_X`, `LG3`, `chromosome_2`, `Superscaffold_4`, and the `SUPER_1`, `SUPER_Z` names of VGP and Sanger curation count as chromosomes, but not `random`, `unplaced`, `unloc`, `Un` or `contig` names. Failing those, bare names (`1`, `2`, … `Z`, `W`) count when there are at least five of them, unless every sequence is numbered and some are under 1 Mb (numbered scaffolds).
 3. **The stated count.** When the source states a haploid number (a DNA Zoo karyotype, a figshare description), the converter takes that many of the longest sequences.
-4. **Sizes alone.** It takes the longest sequences above the first five-fold drop in length, if they hold at least 70% of the assembly. A warning says to check these.
+4. **A chromosome-only file.** A file of at most 100 sequences, none under 1 Mb, is taken whole. A warning says so.
+5. **Sizes alone.** It takes the longest sequences above the first five-fold drop in length, or failing that a three-fold drop, if they hold at least 70% of the assembly. Failing those, a 2.5-fold drop counts if at least 95% of the assembly lies above it: bird assemblies with graded microchromosomes look like this. A warning says to check these.
 
 Organelle sequences are found by name and are dropped by the same rule as NCBI's (`src/nuclear.py`). A warning is also given when the smallest chromosome is under twice the largest other sequence, or when the chromosomes hold under 70% of the assembly.
+
+If the annotation names none of the kept sequences (a GFF written against other sequence names), the genome is still converted without it, and the report says why the annotation was dropped.
+
+`convert --catalog` converts every downloaded candidate. A genome shared inside a zip or tar archive is first copied out, with the GFF and protein FASTA of the same name stem, into `unpacked/` next to the archive; chromosome and final files are preferred over contig files. A tar archive is recognised by its header, because figshare files often download without a name. Finished accessions are skipped, and each outcome is logged in `conversions.tsv` in the output folder.
+
+Checking a downloaded file can show that a candidate is not what its source says. `data/external_genomes_conversion_notes.tsv` records these findings, one row per `catalog_id`, with the evidence:
+
+- **`chromosome_count`**: a count found by hand, used when the catalog states none;
+- **`exclude`**: why the row is left out, for example a contig assembly described as chromosome-level, or a GenomeArk page whose individual was re-identified.
+
+`convert --catalog` skips excluded rows, and `export` writes their `selection` as "left out after checking the files". A hand-made list row whose file turns out not to be chromosome-scale is corrected in the list itself, at the level the file shows.
 
 Proteins are matched to transcripts by name: the transcript ID, the common `-RA`/`-PA`, `.t`/`.p` and `mRNA`/`protein` swaps, or a `transcript=` tag in the protein header. If fewer than 90% match, or no protein FASTA is given, they are translated from the CDS, one chromosome in memory at a time. Protein IDs are prefixed with the accession (`ACC-<transcript>`), so they are unique across the database, as NCBI's are. Internal stop codons are written as `X` and counted.
 

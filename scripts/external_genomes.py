@@ -29,7 +29,8 @@ import json
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
 from external_genomes import catalog as cat  # noqa: E402
 from external_genomes.http import Client  # noqa: E402
 
@@ -46,6 +47,15 @@ def cmd_catalog(args):
     elif args.source == "dnazoo":
         from external_genomes import dnazoo
         rows = dnazoo.catalog(client, limit=args.limit, progress=_progress)
+    elif args.source == "gigadb":
+        from external_genomes import gigadb
+        rows = gigadb.catalog(client, limit=args.limit, progress=_progress)
+    elif args.source == "listed":
+        from external_genomes import listed
+        rows = listed.catalog(args.listed or listed.DEFAULT)
+    elif args.source == "genomeark":
+        from external_genomes import genomeark
+        rows = genomeark.catalog(client, limit=args.limit, progress=_progress)
     else:
         from external_genomes import figshare
         rows = figshare.catalog(client, progress=_progress)          # one item at a time
@@ -133,6 +143,11 @@ def cmd_papers(args):
 def cmd_export(args):
     from external_genomes import dedup
     rows = [r for r in cat.read(args.catalog) if not args.source or r["source"] == args.source]
+    notes = _conversion_notes(args.notes)
+    for row in rows:                               # what checking the downloaded files found overrides the listing
+        note = notes.get(row["catalog_id"], {})
+        if note.get("exclude") and row.get("selection", "").startswith("candidate"):
+            row["selection"] = f"left out after checking the files: {note['exclude']} ({note['evidence']})"
     with open(args.out, "w", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=dedup.EXPORT_COLUMNS, delimiter="\t", lineterminator="\n")
         writer.writeheader()
@@ -141,27 +156,110 @@ def cmd_export(args):
 
 
 def cmd_fetch(args):
+    from concurrent.futures import ThreadPoolExecutor
     from external_genomes import fetch
-    rows = [r for r in cat.read(args.catalog) if r["catalog_id"] == args.id]
-    if len(rows) != 1:
-        sys.exit(f"{args.id} is not in {args.catalog} exactly once")
+    rows = cat.read(args.catalog)
+    if args.id:
+        wanted = [r for r in rows if r["catalog_id"] in set(args.id)]
+        missing = set(args.id) - {r["catalog_id"] for r in wanted}
+        if missing:
+            sys.exit(f"not in {args.catalog}: {', '.join(sorted(missing))}")
+    elif args.candidates:
+        wanted = [r for r in rows if r.get("selection", "").startswith("candidate")]
+    else:
+        sys.exit("give --id or --candidates")
     client = Client(args.cache)
-    print(json.dumps(fetch.fetch_row(rows[0], client, args.store, args.client_label), indent=2))
+
+    def one(row):
+        try:
+            return row["catalog_id"], "ok", fetch.fetch_row(row, client, args.store, args.client_label)
+        except Exception as error:                  # one failed genome must not stop the rest; the log keeps it
+            return row["catalog_id"], f"failed: {error}", {}
+
+    failed = 0
+    with ThreadPoolExecutor(max_workers=args.workers) as pool:
+        for n, (catalog_id, outcome, result) in enumerate(pool.map(one, wanted), 1):
+            failed += outcome != "ok"
+            print(f"{n}/{len(wanted)}\t{catalog_id}\t{outcome}\t{len(result)} files", flush=True)
+    print(f"{len(wanted) - failed} of {len(wanted)} rows complete; rerun to resume the rest")
+    if failed:
+        sys.exit(1)
 
 
 def cmd_convert(args):
     from external_genomes import convert
+    if args.catalog:
+        return _convert_many(args)
+    if not (args.accession and args.genome):
+        sys.exit("give --accession and --genome, or --catalog with --candidates or --id")
     report = convert.convert(args.accession, args.genome, args.out_dir, gff=args.gff, protein=args.protein,
                              source=args.source, chromosome_count=args.chromosome_count,
                              organism=args.organism, threads=args.threads)
     print(json.dumps(report, indent=2))
 
 
+def _conversion_notes(path):
+    """{catalog_id: note} from the hand-kept conversion notes: a stated chromosome count, or why a row is left out."""
+    if not path or not Path(path).exists():
+        return {}
+    with open(path, newline="") as handle:
+        return {r["catalog_id"]: r for r in csv.DictReader(handle, delimiter="\t")}
+
+
+def _convert_many(args):
+    """Convert every downloaded candidate (or each --id); one failure does not stop the rest."""
+    from concurrent.futures import ThreadPoolExecutor
+    from external_genomes import prepare
+    rows = cat.read(args.catalog)
+    wanted = [r for r in rows if (args.id and r["catalog_id"] in set(args.id))
+              or (args.candidates and r.get("selection", "").startswith("candidate"))]
+    out = Path(args.out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    notes = _conversion_notes(args.notes)
+    excluded = [r for r in wanted if notes.get(r["catalog_id"], {}).get("exclude")]
+    for row in excluded:
+        note = notes[row["catalog_id"]]
+        print(f"{row['catalog_id']}\texcluded: {note['exclude']} ({note['evidence']})", flush=True)
+    wanted = [r for r in wanted if r not in excluded]
+    for row in wanted:                             # a count found by hand, where the catalog states none
+        count = notes.get(row["catalog_id"], {}).get("chromosome_count")
+        if count and not row.get("chromosome_count"):
+            row["chromosome_count"] = count
+    from external_genomes import convert
+    done = [r for r in wanted if (out / convert.file_accession(r["catalog_id"]) /
+                                  f"{convert.file_accession(r['catalog_id'])}.conversion.json").exists()]
+    waiting = [r for r in wanted if r not in done and "genome" not in prepare.local_files(r, args.store)]
+    wanted = [r for r in wanted if r not in done and r not in waiting]
+    print(f"{len(done)} already converted, {len(waiting)} not downloaded yet, {len(wanted)} to convert", flush=True)
+
+    def one(row):
+        try:
+            report = prepare.convert_row(row, args.store, out, threads=args.threads)
+            return {"catalog_id": row["catalog_id"], "outcome": "ok", "chromosomes": report.get("chromosomes", ""),
+                    "proteins": report.get("proteins_on_chromosomes", ""), "method": report.get("chromosome_call", ""),
+                    "warnings": "; ".join(report.get("warnings", [])), "files_used": json.dumps(report["files_used"])}
+        except Exception as error:
+            return {"catalog_id": row["catalog_id"], "outcome": f"failed: {error}"}
+
+    columns = ["catalog_id", "outcome", "chromosomes", "proteins", "method", "warnings", "files_used"]
+    log = out / "conversions.tsv"
+    new = not log.exists()
+    with open(log, "a", newline="") as handle, ThreadPoolExecutor(max_workers=args.workers) as pool:
+        writer = csv.DictWriter(handle, fieldnames=columns, delimiter="\t", lineterminator="\n", restval="")
+        if new:
+            writer.writeheader()
+        for n, result in enumerate(pool.map(one, wanted), 1):
+            writer.writerow(result)
+            handle.flush()
+            print(f"{n}/{len(wanted)}\t{result['catalog_id']}\t{result['outcome']}", flush=True)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("catalog")
-    p.add_argument("--source", choices=["gwh", "dnazoo", "figshare"], required=True)
+    p.add_argument("--source", choices=["gwh", "dnazoo", "figshare", "gigadb", "genomeark", "listed"], required=True)
+    p.add_argument("--listed", help="hand-made list for --source listed (default data/external_genomes_listed.tsv)")
     p.add_argument("--cache", required=True, help="folder for cached responses; a rerun repeats no request")
     p.add_argument("--out", required=True)
     p.add_argument("--interval", type=float, default=0.5, help="seconds between requests (default 0.5)")
@@ -197,6 +295,9 @@ def main(argv=None):
     p.add_argument("--source", help="only this source, e.g. GWH")
     p.add_argument("--out", required=True)
     p.set_defaults(func=cmd_export)
+    p.add_argument("--notes", default=str(ROOT / "data" / "external_genomes_conversion_notes.tsv"),
+                   help="hand-kept findings from checking downloaded files")
+
     p = sub.add_parser("figshare-inventory", help="every figshare item found, and whether it shares a genome assembly")
     p.add_argument("--cache", required=True)
     p.add_argument("--out", required=True)
@@ -206,7 +307,10 @@ def main(argv=None):
     p.set_defaults(func=cmd_figshare_inventory)
     p = sub.add_parser("fetch")
     p.add_argument("--catalog", required=True)
-    p.add_argument("--id", required=True, help="catalog_id of the row to download")
+    p.add_argument("--id", action="append", help="catalog_id of a row to download (repeatable)")
+    p.add_argument("--candidates", action="store_true",
+                   help="download every row whose selection is a candidate (a genome NCBI lacks at chromosome scale)")
+    p.add_argument("--workers", type=int, default=1, help="rows downloaded at once (default 1)")
     p.add_argument("--cache", required=True)
     p.add_argument("--store", required=True,
                    help="permanent download store: files are kept read-only under STORE/<source>/<accession>/ "
@@ -214,8 +318,15 @@ def main(argv=None):
     p.add_argument("--client-label", default="", help="a name for this machine in the speed log")
     p.set_defaults(func=cmd_fetch)
     p = sub.add_parser("convert")
-    p.add_argument("--accession", required=True, help="the catalog_id, e.g. FIGSHARE:35275384.1")
-    p.add_argument("--genome", required=True)
+    p.add_argument("--accession", help="the catalog_id, e.g. FIGSHARE:35275384.1")
+    p.add_argument("--genome")
+    p.add_argument("--catalog", help="convert catalog rows from the download store instead (with --candidates or --id)")
+    p.add_argument("--candidates", action="store_true")
+    p.add_argument("--id", action="append")
+    p.add_argument("--store", help="the download store that fetch wrote")
+    p.add_argument("--workers", type=int, default=1)
+    p.add_argument("--notes", default=str(ROOT / "data" / "external_genomes_conversion_notes.tsv"),
+                   help="hand-kept chromosome counts and exclusions found by checking downloaded files")
     p.add_argument("--gff", help="GFF3 or GTF annotation")
     p.add_argument("--protein", help="protein FASTA; proteins are translated from the CDS when it is missing")
     p.add_argument("--source", default="", help="gwh, dnazoo or figshare: chooses how chromosomes are recognised")

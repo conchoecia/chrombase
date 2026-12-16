@@ -26,13 +26,14 @@ COLUMNS = [
 _LEVELS = {"chromosome": "Chromosome", "complete genome": "Complete Genome", "complete": "Complete Genome",
            "scaffold": "Scaffold", "contig": "Contig"}
 
-CHROMOSOME_CLAIM = re.compile(
-    r"chromosome[- ]?(?:level|scale|length|anchored|resolved)|telomere[- ]to[- ]telomere|\bT2T\b|gap[- ]free"
-    r"|pseudo-?chromosome|chromosomal[- ]level", re.I)
+CHROMOSOME_CLAIM = re.compile(                    # "near-chromosome scale" is a claim of less
+    r"(?<!near-)(?<!near )(?<!nearly )"
+    r"(?:chromosome[- ]?(?:level|scale|length|anchored|resolved)|telomere[- ]to[- ]telomere|\bT2T\b|gap[- ]free"
+    r"|pseudo-?chromosome|chromosomal[- ](?:level|scale|genome|assembly))", re.I)
 _COUNT = re.compile(
     r"\b(\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+"
-    r"(?:\w+[- ])?(?:pseudo-?)?chromosomes\b|\b(?:anchored|assigned|organi[sz]ed|placed|clustered)\s+"
-    r"(?:in|into|onto|to)\s+(\d{1,3})\s+(?:\w+\s+)?(?:pseudo-?)?chromosomes", re.I)
+    r"(?:\w+[- ])?(?:(?:pseudo-?)?chromosomes|pseudo-?molecules)\b|\b(?:anchored|assigned|organi[sz]ed|placed|clustered)\s+"
+    r"(?:in|into|onto|to)\s+(\d{1,3})\s+(?:\w+\s+)?(?:(?:pseudo-?)?chromosomes|pseudo-?molecules)", re.I)
 _WORDS = dict(one=1, two=2, three=3, four=4, five=5, six=6, seven=7, eight=8, nine=9, ten=10, eleven=11, twelve=12)
 INSDC = re.compile(r"\b(GC[AF]_\d{9}\.\d+|PRJ(?:NA|EB|DB)\d+|SAM(?:N|EA|D)\d+|[A-Z]{4}(?:[A-Z]{2})?\d{2}0{6,7}(?:\.\d+)?)\b")
 

@@ -17,6 +17,7 @@ import http.client
 import os
 import re
 import stat
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -143,10 +144,13 @@ def fetch_row(row, client, store, client_label=""):
     return result
 
 
+_LOG_LOCK = threading.Lock()
+
+
 def _log(store, entry):
     log = Path(store) / "downloads.tsv"
-    new = not log.exists()
-    with open(log, "a", newline="") as handle:
+    with _LOG_LOCK, open(log, "a", newline="") as handle:
+        new = handle.tell() == 0
         writer = csv.DictWriter(handle, fieldnames=LOG_COLUMNS, delimiter="\t", lineterminator="\n",
                                 extrasaction="ignore")
         if new:

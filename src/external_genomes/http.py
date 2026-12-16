@@ -1,7 +1,9 @@
 """A polite HTTP client with an on-disk cache, so a rerun of the catalog repeats no request."""
 import hashlib
+import http.client
 import json
 import os
+import socket
 import threading
 import time
 import urllib.error
@@ -67,7 +69,8 @@ class Client:
                     return None
                 if error.code not in (429, 500, 502, 503, 504) or attempt == self.retries:
                     raise
-            except (urllib.error.URLError, TimeoutError, ConnectionError):
+            except (urllib.error.URLError, TimeoutError, socket.timeout, ConnectionError,
+                    http.client.IncompleteRead):   # socket.timeout is not TimeoutError before Python 3.10
                 if attempt == self.retries:
                     raise
             time.sleep(min(30, 2 * 2 ** attempt))

@@ -22,7 +22,7 @@ QUERIES = [
     '"Hi-C" "genome assembly"', '"genome assembly" chromosome', '"reference genome" chromosome',
     '"pseudochromosome"', '"pseudo-chromosome"',
 ]
-_FASTA = re.compile(r"\.(?:fa|fasta|fna|fas|fsa|faa|seq)(?:\.(?:soft|hard)?masked)?(?:\.gz|\.bgz|\.bz2|\.xz|\.zst)?$", re.I)
+_FASTA = re.compile(r"\.(?:fa|fasta|fna|fas|fsa|faa|pep|seq)(?:\.\w*masked)?(?:\.gz|\.bgz|\.bz2|\.xz|\.zst)?$", re.I)
 _ARCHIVE = re.compile(r"\.(?:zip|tar|tar\.gz|tgz|tar\.bz2|rar|7z)$", re.I)
 _GFF = re.compile(r"\.(?:gff3?|gtf)(?:\.gz|\.bz2|\.xz)?$", re.I)
 # File names are matched word by word ("Pep" in Peponocephala or "rna" in infernalis is not a match).
@@ -140,7 +140,8 @@ def record(item):
     text = plain(item.get("title", "")) + " " + plain(item.get("description", ""))
     if not (genomes or archives) or not _GENOMIC_WORDS.search(text):
         return None
-    genome = _choose(genomes) or _choose(archives)
+    chromosome_files = [f for f in genomes if re.search(r"(?<![a-z])chr|chromosome", f["name"], re.I)]
+    genome = _choose(chromosome_files) or _choose(genomes) or _choose(archives)   # a chromosome file before contigs
     gff = _choose(gffs, prefer=r"gff3|final|evm|braker|maker|annotation", avoid=r"repeat|te\b")
     protein = _choose(proteins, prefer=r"final|longest|evm|braker", avoid=r"cds")
     claim = CHROMOSOME_CLAIM.search(text)

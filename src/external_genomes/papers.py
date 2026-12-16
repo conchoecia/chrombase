@@ -32,15 +32,23 @@ def by_doi(client, doi):
 def fill(rows, client, progress=None):
     """Add doi (from pmid) and paper_title to each row that names a paper. Existing values are kept."""
     todo = [r for r in rows if r.get("pmid") or r.get("doi")]
+    failed = 0
     for i, row in enumerate(todo, 1):
-        pmid = (row.get("pmid") or "").split(";")[0]
-        if pmid and not (row.get("doi") and row.get("paper_title")):
-            doi, title = by_pmid(client, pmid)
-            row["doi"] = row.get("doi") or doi
-            row["paper_title"] = row.get("paper_title") or title
-        doi = (row.get("doi") or "").split(";")[0]
-        if doi and not row.get("paper_title"):
-            row["paper_title"] = by_doi(client, doi)
+        try:
+            pmid = (row.get("pmid") or "").split(";")[0]
+            if pmid and not (row.get("doi") and row.get("paper_title")):
+                doi, title = by_pmid(client, pmid)
+                row["doi"] = row.get("doi") or doi
+                row["paper_title"] = row.get("paper_title") or title
+            doi = (row.get("doi") or "").split(";")[0]
+            if doi and not row.get("paper_title"):
+                row["paper_title"] = by_doi(client, doi)
+        except (urllib.error.URLError, OSError) as error:   # one unanswered lookup leaves the title blank; a rerun retries
+            failed += 1
+            if progress:
+                progress(f"papers: {row.get('catalog_id')}: {error}")
         if progress and i % 200 == 0:
             progress(f"papers {i}/{len(todo)}")
+    if progress and failed:
+        progress(f"papers: {failed} lookups failed; rerun to retry them")
     return rows

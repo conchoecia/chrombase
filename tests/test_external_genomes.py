@@ -12,7 +12,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from external_genomes import catalog, convert, dedup, dnazoo, figshare, gwh  # noqa: E402
+from external_genomes import catalog, convert, dedup, dnazoo, figshare, genomeark, gigadb, gwh  # noqa: E402
 from external_genomes.taxonomy import Taxonomy, annotate  # noqa: E402
 
 # ---------------------------------------------------------------- helpers
@@ -74,6 +74,7 @@ def test_levels_counts_and_insdc_mentions():
     assert catalog.claimed_chromosome_count("98.25% of the bases are anchored to 14 chromosomes") == 14
     assert catalog.claimed_chromosome_count("24 chromosomes and 2 sex chromosomes") is None   # ambiguous
     assert catalog.claimed_chromosome_count("assigned into 19 pseudo-chromosomes") == 19
+    assert catalog.claimed_chromosome_count("95.33% of the sequences anchored to 31 pseudomolecules") == 31
     assert catalog.insdc_mentions("Deposited as GCA_012345678.1 (PRJNA123456, SAMN0001); WGS JAKXYZ000000000") == \
         ["GCA_012345678.1", "PRJNA123456", "SAMN0001", "JAKXYZ000000000"]
     assert catalog.haploid_from_karyotype("2n=38") == 19
@@ -128,6 +129,9 @@ def test_figshare_item_to_row():
     assert row["source_doi"] == "10.6084/m9.figshare.123.v2"               # the deposit's own DOI
     assert row["doi"] == "10.1038/s41597-026-00001-1" and row["paper_title"] == "A cricket genome"
     assert figshare.record({**item, "files": item["files"][:2]}) is None   # no genome FASTA
+    contigs_and_chromosomes = [{"name": "Gt.fasta", "size": 700_000_000, "download_url": "u/ctg"},
+                               {"name": "Gt.chr.v1.fa.gz", "size": 180_000_000, "download_url": "u/chr"}]
+    assert figshare.record({**item, "files": contigs_and_chromosomes})["genome_url"] == "u/chr"
 
 
 # ---------------------------------------------------------------- taxonomy and duplicate check
@@ -293,6 +297,36 @@ def test_convert_gwh_headers_and_size_break(tmp_path):
     report = convert.convert("FIGSHARE:9.1", plain_genome, tmp_path / "plain")
     assert report["chromosome_call"] == "a break in sequence sizes" and report["chromosomes"] == 2
     assert any("sizes alone" in w for w in report["warnings"])
+
+
+def test_convert_takes_bare_chromosome_names(tmp_path):
+    genome = tmp_path / "bare.fa"
+    records = [(str(i), seq(3000 - 100 * i, i)) for i in range(1, 7)] + [("Z", seq(2500, 20)), ("W", seq(900, 21)),
+                                                                         ("h2tg000007l", seq(2000, 22))]
+    genome.write_text(fasta_text(records))
+    report = convert.convert("FIGSHARE:3.1", genome, tmp_path / "bare")
+    rows = tsv(tmp_path / "bare" / "FIGSHARE_3.1.scaffold_df.chr.tsv")
+    assert report["chromosome_call"] == "sequence names"
+    assert [r["chr_name"] for r in rows] == ["1", "2", "3", "4", "5", "6", "Z", "W"]
+    numbered = tmp_path / "numbered.fa"                          # numbered scaffolds are not chromosomes
+    numbered.write_text(fasta_text([(str(i), seq(1000, i)) for i in range(1, 9)]))
+    with pytest.raises(convert.ConversionError):
+        convert.convert("FIGSHARE:4.1", numbered, tmp_path / "numbered")
+
+
+def test_convert_takes_curated_super_names_and_a_weaker_size_break(tmp_path):
+    curated = tmp_path / "vgp.fa"                                 # VGP and Sanger curation names chromosomes SUPER_N
+    curated.write_text(fasta_text([("SUPER_1", seq(3000, 1)), ("SUPER_Z", seq(2500, 2)), ("SUPER_2", seq(2000, 3)),
+                                   ("SUPER_2_unloc_1", seq(300, 4)), ("Scaffold_83", seq(2000, 5))]))
+    report = convert.convert("GENOMEARK:bTest1.hap1", curated, tmp_path / "vgp")
+    rows = tsv(tmp_path / "vgp" / "GENOMEARK_bTest1.hap1.scaffold_df.chr.tsv")
+    assert report["chromosome_call"] == "sequence names" and [r["chr_name"] for r in rows] == ["1", "Z", "2"]
+
+    graded = tmp_path / "graded.fa"                               # bird-like: no 3-fold drop, but little left below
+    graded.write_text(fasta_text([(f"s{i}", seq(1000 * (10 - i), i)) for i in range(1, 8)]
+                                 + [("s8", seq(1100, 8)), ("s9", seq(900, 9))]))
+    report = convert.convert("DNAZOO:Testus_avis", graded, tmp_path / "graded")
+    assert report["chromosome_call"] == "a 2.5-fold break in sequence sizes" and report["chromosomes"] == 7
 
 
 def test_convert_refuses_what_it_cannot_call(tmp_path):
@@ -464,3 +498,172 @@ def test_gwh_page_pubmed_links_and_paper_lookup():
     papers.fill(rows, Fake())
     assert rows[0]["doi"] == "10.1126/sciadv.aax5751" and rows[0]["paper_title"] == "Genomic evidence"
     assert rows[1]["paper_title"] == "From Crossref"
+
+
+def test_gigadb_dataset_rows_pair_files_and_skip_contacts():
+    base = "https://example.org/100614/"
+    files = [("Tr_chr_assembly.fasta.gz", "Genome sequence", 206_000_000), ("Tr_con_assembly.fasta.gz", "Genome sequence", 187_000_000),
+             ("Tr_chr_genome.gff.gz", "Annotation", 1_000_000), ("Tr_con_genome.gff.gz", "Annotation", 9_000_000),
+             ("Tr_chr_repeat_annotation.gff.gz", "Annotation", 90_000_000), ("Tr_chr_pep.fa.gz", "Protein sequence", 4_000_000),
+             ("Tr_con_pep.fa.gz", "Protein sequence", 7_000_000), ("Tr_chr_cds.fa.gz", "Coding sequence", 60_000_000),
+             ("Tr_chr_proteins.fasta", "Protein sequence", 30_000_000)]
+    data = {"dataset": {"dataset_id": 100614, "doi": "10.5524/100614", "publication_date": "July 01, 2019",
+                        "title": "Supporting data for \"A Chromosomal-Level Genome Assembly for <i>Triatoma rubrofasciata</i>\"",
+                        "description": "Assembled into 11 chromosomes.", "submitter_email": "person@example.org",
+                        "additional_details": {"peer_reviewed_pubs": [{"doi": "10.1093/gigascience/giz089", "pmid": "31425588"}],
+                                               "accessions": {"gigadb": ["BioProject:PRJNA516044", "BioSample :SRR1"]}}},
+            "files": [{"file_name": n, "data_type": t, "file_size": z, "url": base + n,
+                       "file_attributes": [{"MD5 checksum": "abc"}] if n.endswith("assembly.fasta.gz") else "none"}
+                      for n, t, z in files],
+            "samples": [{"scientific_name": "Triatoma rubrofasciata", "taxonomic_id": 162384}]}
+    [row] = gigadb.records(data)
+    assert row["catalog_id"] == "GIGADB:100614" and row["organism_name"] == "Triatoma rubrofasciata"
+    assert row["level"] == "Chromosome" and row["chromosome_count"] == 11 and row["license"].startswith("CC0")
+    assert row["genome_url"].endswith("Tr_chr_assembly.fasta.gz") and row["genome_md5"] == "abc"
+    assert row["gff_url"].endswith("Tr_chr_genome.gff.gz")                 # goes with the chr genome, not repeats
+    assert row["protein_url"].endswith("Tr_chr_proteins.fasta")            # GigaDB's protein type: never the genome
+    assert row["bioproject"] == "PRJNA516044" and row["doi"] == "10.1093/gigascience/giz089" and row["pmid"] == "31425588"
+    assert "person@example.org" not in json.dumps(row)
+    # Two species: each row gets only the files its name ties to; a species without a genome file gets none.
+    data["samples"] = [{"scientific_name": "Gigantopelta aegis", "taxonomic_id": 1},
+                       {"scientific_name": "Chrysomallon squamiferum", "taxonomic_id": 2},
+                       {"scientific_name": "Bathymodiolus sp.", "taxonomic_id": 3}]
+    data["files"] = [{"file_name": n, "data_type": "Genome sequence", "file_size": 900_000_000, "url": base + n}
+                     for n in ("Gigantopelta_aegis_genome.fa", "Chrysomallon_squamiferum_genome.fa")]
+    rows = gigadb.records(data)
+    assert [(r["catalog_id"], r["genome_url"].rsplit("/", 1)[1]) for r in rows] == [
+        ("GIGADB:100614:Gigantopelta_aegis", "Gigantopelta_aegis_genome.fa"),
+        ("GIGADB:100614:Chrysomallon_squamiferum", "Chrysomallon_squamiferum_genome.fa")]
+
+
+GENOMEARK_PAGE = """---
+name: Ichthyosaura alpestris
+name_: Ichthyosaura_alpestris
+taxon_id: 8320
+genbank_pri: aIchAlp1:GCA_000000009.1
+pri1seq: https://s3.amazonaws.com/genomeark/species/Ichthyosaura_alpestris/aIchAlp1/assembly_vgp_HiC_2.0/aIchAlp1.pri.asm.20240101.fasta.gz
+pri1version: assembly_vgp_HiC_2.0
+pri1length: '25000000000'
+pri1date: 2024-01-01
+hpa3seq: https://s3.amazonaws.com/genomeark/species/Ichthyosaura_alpestris/aIchAlp3/assembly_curated/aIchAlp3.hap1.cur.20261128.fasta.gz
+hpa3version: assembly_curated
+hpa3length: '25611388779'
+hpa3date: 2026-11-28
+hpb3seq: https://s3.amazonaws.com/genomeark/species/Ichthyosaura_alpestris/aIchAlp3/assembly_curated/aIchAlp3.hap2.cur.20261128.fasta.gz
+hpb3version: assembly_curated
+hpb3length: '25652434952'
+hpb3date: 2026-11-28
+hpa2seq: https://s3.amazonaws.com/genomeark/species/Ichthyosaura_alpestris/aIchAlp3/assembly_vgp_HiC_2.0/aIchAlp3.hap1.asm.20260101.fasta.gz
+hpa2version: assembly_vgp_HiC_2.0
+hpa2date: 2026-01-01
+---
+"""
+
+
+def test_genomeark_page_rows_and_tolid_match(taxdump):
+    rows = genomeark.records(genomeark.front_matter(GENOMEARK_PAGE))
+    by = {r["source_id"]: r for r in rows}
+    assert set(by) == {"aIchAlp1", "aIchAlp3"}
+    curated = by["aIchAlp3"]
+    assert curated["catalog_id"] == "GENOMEARK:aIchAlp3.hap1.cur.20261128" and curated["level"] == "Chromosome"
+    assert int(curated["total_length"]) == 25611388779 and "aIchAlp3.hap2.cur.20261128" in curated["notes"]
+    assert curated["genome_url"].startswith("https://genomeark.s3.amazonaws.com/species/")
+    assert "reserves genome-wide analyses" in curated["notes"]             # no GenBank accession yet
+    assert by["aIchAlp1"]["level"] == "" and by["aIchAlp1"]["insdc_mentions"] == ["GCA_000000009.1"]
+    # The ToLID in an NCBI assembly name marks the same individual as a duplicate.
+    listing = [{"Assembly Accession": "GCA_000000010.1", "Organism Taxonomic ID": "7001", "Assembly Level": "Chromosome",
+                "Assembly Name": "aIchAlp3.hap1.1", "Assembly Stats Total Sequence Length": "25600000000"}]
+    row = catalog.empty_row(catalog_id="GENOMEARK:x", source="GenomeArk", assembly_name="aIchAlp3.hap1.cur.20261128",
+                            ncbi_taxid=7001, level="Chromosome", lineage_metazoa="True", total_length=25_000_000_000)
+    dedup.check([row], listing, taxdump)
+    assert row["dedup_class"] == "duplicate_declared" and row["matched_ncbi"] == "GCA_000000010.1"
+    assert [dedup.tolid(x) for x in ("fAbrBra2.1", "bAcaCab1.hap1.1", "ASM123v1", "Aten_1.0")] == ["fAbrBra2", "bAcaCab1", "", ""]
+
+
+def test_dedup_matches_wgs_masters_and_flags_unlisted_insdc_deposits(taxdump):
+    listing = [{"Assembly Accession": "GCA_000000011.1", "Organism Taxonomic ID": "7001", "Assembly Level": "Chromosome",
+                "WGS project accession": "JBYQQL01", "Assembly Stats Total Sequence Length": "700000000"}]
+    base = dict(source="figshare", level="Chromosome", lineage_metazoa="True", total_length=500_000_000)
+    named_master = catalog.empty_row(catalog_id="FIGSHARE:1.1", ncbi_taxid=7001, insdc_mentions=["JBYQQL000000000"], **base)
+    held = catalog.empty_row(catalog_id="FIGSHARE:2.1", ncbi_taxid=7002,                 # NCBI lacks the species
+                             insdc_mentions=["PRJNA1435544", "JBWDIK000000000", "SAMN47834112"], **base)
+    dedup.check([named_master, held], listing, taxdump)
+    assert named_master["dedup_class"] == "duplicate_declared"            # a master accession names the WGS project
+    assert held["dedup_class"] == "new_species"
+    assert held["selection"].startswith("candidate, but check first: names JBWDIK000000000,")
+    assert "SAMN" not in held["selection"] and "PRJNA" not in held["selection"]
+
+
+def test_unpack_takes_genome_annotation_and_proteins_from_archives(tmp_path):
+    import tarfile
+    import zipfile
+    from external_genomes import prepare
+    genome = fasta_text([("chr1", "ACGT" * 6_000_000)]).encode()          # 24 Mb: big enough to be a genome
+    gff = b"##gff-version 3\n"
+    proteins = fasta_text([("g1.t1", "MKV")]).encode()
+    zipped = tmp_path / "files.zip"
+    with zipfile.ZipFile(zipped, "w") as z:
+        z.writestr("data/Sp_genome.fa", genome)
+        z.writestr("data/Sp_genes.gff3", gff)
+        z.writestr("data/Sp_proteins.fa", proteins)
+        z.writestr("__MACOSX/data/._Sp_genome.fa", b"x")
+    got = prepare.unpack(zipped, tmp_path / "unzipped")
+    assert {k: v.name for k, v in got.items()} == {"genome": "Sp_genome.fa", "gff": "Sp_genes.gff3",
+                                                    "protein": "Sp_proteins.fa"}
+    assert got["genome"].read_bytes() == genome and zipped.exists()         # the archive stays in the store
+    tarred = tmp_path / "Kin_Hic.fa.tar.gz"
+    with tarfile.open(tarred, "w:gz") as t:
+        member = tmp_path / "Kin_Hic.fa"
+        member.write_bytes(genome)
+        t.add(member, arcname="Kin_Hic.fa")
+    assert prepare.unpack(tarred, tmp_path / "untarred")["genome"].read_bytes() == genome
+    plain_fasta = tmp_path / "genome.fa"
+    plain_fasta.write_bytes(genome)
+    assert prepare.unpack(plain_fasta, tmp_path / "none") == {}
+    unnamed = tmp_path / "genome_57115679"                      # figshare download name: a tar with no extension
+    with tarfile.open(unnamed, "w:gz") as t:
+        for name, data in [("a/SpA.fa", genome), ("a/SpA.gff3", gff), ("a/SpA.pep", proteins),
+                           ("b/SpB.fa", genome[:-1000] + b"\n"), ("b/SpB.gff3", gff + b"#" * 99)]:
+            member = tmp_path / Path(name).name
+            member.write_bytes(data)
+            t.add(member, arcname=name)
+    got = prepare.unpack(unnamed, tmp_path / "unnamed")
+    assert {k: v.name for k, v in got.items()} == {"genome": "SpA.fa", "gff": "SpA.gff3", "protein": "SpA.pep"}
+
+
+def test_gigadb_takes_the_species_from_the_title_when_no_sample_is_listed():
+    files = [{"name": "Sinocyclocheilus_anshuiensis_chr.fa"}]
+    title = "Genome assembly of the tetraploid fish Sinocyclocheilus anshuiensis"
+    assert gigadb._title_species(title, files) == "Sinocyclocheilus anshuiensis"
+    assert gigadb._title_species("Supporting data for BVSim: A Benchmarking Variation Simulator",
+                                 [{"name": "hg19_chr21.fasta"}]) == ""
+
+
+def test_genomeark_keeps_one_row_when_a_renamed_species_has_two_pages():
+    base = dict(catalog_id="GENOMEARK:bAmmMai1.pri.cur.20231209", notes="")
+    old = catalog.empty_row(organism_name="Ammodramus maritimus",
+                            genome_url="https://x/species/Ammospiza_maritima/bAmmMai1/a.fasta.gz", **base)
+    new = catalog.empty_row(organism_name="Ammospiza maritima",
+                            genome_url="https://x/species/Ammospiza_maritima/bAmmMai1/a.fasta.gz", **base)
+    kept = genomeark.one_per_assembly([old, new])
+    assert len(kept) == 1 and kept[0]["organism_name"] == "Ammospiza maritima"
+    assert "Ammodramus maritimus" in kept[0]["notes"]
+
+
+def test_near_chromosome_scale_is_not_a_chromosome_claim():
+    from external_genomes.catalog import CHROMOSOME_CLAIM
+    assert CHROMOSOME_CLAIM.search("A chromosome-scale genome assembly of the caddisfly")
+    for title in ("A Near-Chromosome Scale Genome Assembly of the Gemsbok", "Near chromosome-level assembly",
+                  "Near-chromosomal de novo assembly", "a nearly chromosome-level genome"):
+        assert not CHROMOSOME_CLAIM.search(title), title
+
+
+def test_convert_keeps_the_genome_when_the_annotation_file_is_cut_short(tmp_path):
+    genome = tmp_path / "g.fa"
+    genome.write_text(fasta_text([("chr1", seq(3000, 1)), ("chr2", seq(2000, 2)), ("ctg9", seq(100, 3))]))
+    whole = gzip.compress(("chr1\tx\tgene\t1\t300\t.\t+\t.\tID=g1\n" * 2000).encode())
+    gff = tmp_path / "cut.gff3.gz"
+    gff.write_bytes(whole[: len(whole) // 2])
+    report = convert.convert("DNAZOO:Testus_cut", genome, tmp_path / "out", gff=gff)
+    assert report["chromosomes"] == 2 and "cannot be read to its end" in report["annotation_dropped"]
+    assert not (tmp_path / "out" / "DNAZOO_Testus_cut.gff").exists()

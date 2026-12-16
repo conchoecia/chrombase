@@ -1,0 +1,11 @@
+catalog_id	chromosome_count	exclude	evidence
+FIGSHARE:28639172.1		not chromosome-scale	downloaded FASTA checked: 5,616 contigs named ptg...l (assembler contig names); 90% of the 11.7 Gb lies in 1,381 sequences
+GENOMEARK:fLepSal2.hap1.cur.20250320		re-identified; NCBI has it	the GenomeArk bucket README says this individual is Melanonus zugmayeri, now fMelZyg2, which NCBI holds at chromosome level as GCA_057876845.1; the website page still names Lepidogalaxias salamandroides
+GENOMEARK:rAniWai1.hap1.cur.20251204		file not public	the GenomeArk website lists this FASTA, but the public bucket holds nothing under species/Anilios_waitii/ (HTTP 404, December 2026)
+GIGADB:100802	24		the paper (Gigabyte, doi:10.46471/gigabyte.32) says the Hi-C map has 24 contact blocks, which correspond to 24 chromosomes, holding 96% of the genome
+FIGSHARE:25532389.1	31		the figshare description says 95.33% of the 1.24 Gb assembly is anchored to 31 pseudomolecules
+GIGADB:100544		not chromosome-scale	the paper's title calls it near-chromosome scale; the scaffold FASTA holds 1,218,509 sequences, the longest 134 Mb, and the dataset's other FASTA orders scaffolds with RACA against reference genomes, which would carry the reference's synteny into this one
+GIGADB:102162		not chromosome-scale	downloaded FASTA checked: 49,238 scaffolds, the longest 13.8 Mb, for a 757 Mb genome; the dataset holds no other genome FASTA
+GWH:GWHBOVB00000000		not chromosome-scale	GWH labels it Chromosome, but the FASTA holds 410 sequences with no chromosome headers, the longest 38.8 Mb, named from WGS project JAFFSR01; NCBI has the same 940 Mb assembly as GCA_017163975.1 at contig level
+GWH:GWHBISL00000000		not chromosome-scale	GWH labels it Complete, but the FASTA holds 21,456 contigs (ctg names), the longest 1.76 Mb, for 1.43 Gb
+GWH:GWHBCHX00000000		not chromosome-scale	GWH labels it Chromosome, but the FASTA holds 3,858 contigs (Contig names), the longest 27.6 Mb, for 2.89 Gb
