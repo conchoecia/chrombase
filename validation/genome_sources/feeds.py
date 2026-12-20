@@ -13,7 +13,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 
 from external_genomes import dnazoo, figshare, gwh
 from external_genomes.http import USER_AGENT
-from validation.genome_sources import coraldb, deposits, oceanomics, source_guide
+from validation.genome_sources import coraldb, deposits, ena, oceanomics, source_guide
 
 NCBI = "https://api.ncbi.nlm.nih.gov/datasets/v2/genome/taxon/33208/dataset_report"
 DATACITE = "https://api.datacite.org/dois"
@@ -168,7 +168,7 @@ class PublicMetadata:
 def allowed(url):
     """No configurable network targets, file downloads, or URLs taken from search results."""
     route = url.split("?", 1)[0]
-    if url in WATCH.values() or url in (
+    if url in WATCH.values() or ena.allowed(url) or url in (
         coraldb.INDEX,
         GIGADB,
         JGI,
@@ -718,6 +718,7 @@ def directory(client, site, previous, known, budget):
 # Each reader has explicit completeness semantics. A keyword window cannot withdraw prior records.
 MODES = {
     "ncbi": "reference",
+    "ena": "index",
     "datacite": "discovery",
     "epmc": "discovery",
     "figshare": "window",
@@ -738,6 +739,8 @@ MODES = {
 
 def collect(site, client, since, today, previous, known, budget):
     """Return a complete transaction for one feed, without mutating persistent state."""
+    if site == "ena":
+        return ena.collect(client, digest)
     if site == "ncbi":
         return {"ncbi": ncbi(client)}
     if site == "datacite":

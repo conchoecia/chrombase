@@ -4,7 +4,7 @@
 A project, its data host and a mirror can all appear here. Counts describe routes and evidence.
 No genome sequence downloads were tested. A public listing does not establish permission to reuse data.
 
-[Search guide](SEARCH.md) · [Site table](sources.tsv) · [83 repeatable checks](searches.tsv) · [Assembly inventories](README.md)
+[Search guide](SEARCH.md) · [Site table](sources.tsv) · [85 repeatable checks](searches.tsv) · [Assembly inventories](README.md)
 
 For direct, labeled links see the [Echinobase folders](README.md#echinobase-assembly-directories) and [SIMRbase projects](README.md#simrbase-project-pages-and-filenames).
 
@@ -89,12 +89,12 @@ Check release and sequence record terms. Cross-reference the version before coun
 
 ### [European Nucleotide Archive](https://www.ebi.ac.uk/ena/browser/home)
 
-INSDC assemblies and studies · mirror · [record evidence for European Nucleotide Archive](https://www.ebi.ac.uk/ena/browser/view/GCA_018143015.1) · 2026-12-13
+INSDC assemblies and studies · mirror · [record evidence for European Nucleotide Archive](https://ena-docs.readthedocs.io/en/latest/retrieval/programmatic-access/advanced-search.html) · 2026-12-20
 
-The browser exposes assembly records such as GCA_018143015.1 and a separate API for summaries.
+The archive exposes versioned assemblies and whole-genome shotgun (WGS) component sets. An update-date search can return versions missing from a broad search.
 
-1. Use Advanced Search with result type assembly. Look up the current fields before exporting a taxon query.
-2. Open the assembly accession and follow the assembly or sequence links. A run page leads to reads. Verify any WGS component set against the assembly report.
+1. Search both assembly and wgs_set for tax_tree(33208) AND NOT tax_tree(9605). Check the release date window and exact WGS keys with a known control.
+2. Open the exact assembly version in ENA Browser. Check the assembly report before following its sequence links. A component set may occur in several releases.
 
 Use public releases under the archive terms. Keep INSDC aliases together. [Supporting information for European Nucleotide Archive](https://www.ebi.ac.uk/about/terms-of-use)
 

@@ -1,6 +1,6 @@
 # Genomes deposited outside INSDC
 
-The scrape reads NCBI's listing, which holds everything deposited in INSDC (NCBI, ENA and DDBJ). Some chromosome-scale animal genomes are published only elsewhere. `scripts/external_genomes.py` lists them, checks each against the NCBI listing so the database gets no second copy of an assembly, and converts their files into the files the build writes for an NCBI assembly.
+The build uses an NCBI assembly listing as its reference. The INSDC partners NCBI, ENA and DDBJ exchange records, but snapshots can differ in scope, version and date. The [weekly survey](../validation/genome_sources/WEEKLY.md#checking-the-ena-archive) checks ENA assembly versions and whole-genome shotgun (WGS) sets separately. Some chromosome-scale animal assemblies are published only outside INSDC. `scripts/external_genomes.py` screens those candidates against the listing and converts selected files to the formats used for NCBI assemblies.
 
 **Nothing here is cleared for a database build.** These genomes have not been through Genbargo, and each repository has its own terms (the `license` column). The commands below produce a catalog for review and converted files for testing.
 

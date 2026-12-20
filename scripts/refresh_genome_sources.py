@@ -22,7 +22,7 @@ SURVEY = ROOT / "validation" / "genome_sources"
 sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
 
 from external_genomes import catalog, dedup, taxonomy  # noqa: E402
-from validation.genome_sources import deposits, feeds, match_checks, relationships, source_guide, triage  # noqa: E402
+from validation.genome_sources import deposits, ena, feeds, match_checks, relationships, source_guide, triage  # noqa: E402
 
 INTERVAL = timedelta(days=7)
 SEEDS = ("portal_records", "assembly_files", "coraldb", "oceanomics")
@@ -542,6 +542,7 @@ def outputs(
     active, groups = triage.current_groups(reference)
     counts = dict(
         **comparison_counts,
+        **ena.export(save, stash["indexes"].get("ena", {}), reference),
         ncbi_changes=len(reference_delta),
         watch_changes=len(watch_delta),
         current_accessions=len(active),

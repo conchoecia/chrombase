@@ -71,6 +71,7 @@ text. Store local annotations separately from the immutable snapshots.
 | Question | Files under `current/` |
 |---|---|
 | What was checked, when and how? | `sites.tsv` lists every registered site, method, last attempt, last success, next due date, failures and terms. `manual.tsv` identifies checks needing attention. |
+| Which archive versions might the reference have missed? | `ena_assemblies.tsv` and `ena_updates.tsv` compare versioned releases. `ena_wgs.tsv`, `ena_searches.tsv` and `ena_wgs_links.tsv` record the component sets, targeted checks and candidate versions. |
 | What is different? | `changes.tsv` tracks new, changed, absent, returning or reclassified records. `ncbi_changes.tsv` covers reference releases and status changes. `index_changes.tsv` and `link_changes.tsv` show index and page changes. |
 | Where can we find new sources? | `leads.tsv`, `lead_changes.tsv`, `new_hosts.tsv`, `deposits.tsv` and `file_leads.tsv`. Review each before adding it to the register. |
 | Which records are ready to evaluate? | `candidates.tsv` lists automatically flagged records. `distinct.tsv` lists chromosome-scale releases marked distinct by a reviewer. Both use the Chrombase catalog columns. Check the sample, assembly, access conditions, provenance, release history and potential mirrors before intake. |
@@ -184,12 +185,46 @@ excluded taxa and lower levels in `screen.tsv`. A candidate is a lead for
 sequence validation merely because its metadata was listed.
 
 
+## Checking the ENA archive
+
+Use `--live --feed ena` with the state and taxonomy arguments above to select
+the [European Nucleotide Archive](https://ena-docs.readthedocs.io/en/latest/retrieval/programmatic-access/advanced-search.html).
+The default live run includes this reader. Each table records the check,
+outcome and result. A row in these five tables never creates an additional
+external genome in the counts.
+
+1. Read the public assembly and WGS set indexes for
+   `tax_tree(33208) AND NOT tax_tree(9605)`. Each response must fit within
+   24 MB and return fewer than 60,000 records. `ena_assemblies.tsv` checks
+   exact GenBank versions, current-version pointers and other versions of
+   each accession in the supplied listing. Inspect the status, taxon, span
+   and scope. An absent version may reflect listing filters or timing.
+2. Repeat the assembly search by update date. Start seven days before
+   the newest WGS update, or at the newest observed assembly update if
+   earlier. Require an overlapping assembly version and fewer than 4,000
+   records. `ena_updates.tsv` identifies additions and shows the prior
+   and incoming metadata, changed fields and both row hashes. Keep newer
+   records. Review same-day conflicts and entries without a positive span.
+3. For each WGS key missing from the ENA assemblies, request exact keys in
+   batches of up to 74 plus a known control. Try keys still missing once more
+   in order of recent updates. Each response must include a known assembly
+   version for the control and fewer than 600 rows. The reader allows 24
+   follow-up requests in total. `ena_searches.tsv` records the query, control
+   and returned versions for every tested key. A failed validation keeps the
+   previous index. A successful search can still miss a recent release.
+4. Start with `ena_wgs.tsv` to see each master and the candidate versions.
+   For the evidence behind each candidate, find the same versioned WGS key
+   in `ena_wgs_links.tsv`. Each row names the ENA or NCBI index and compares
+   the assembly stem, taxon, sample, project and span. Missing values remain
+   unknown. Several versions may share the same contigs. Use the exact
+   assembly report and [sequence checks](CONTIGS.md) to establish identity.
+
 ## What the readers check
 
-The initial configuration has 53 live checks for the 227 registered routes.
+The initial configuration has 54 live checks for the 227 registered routes.
 These cover one NCBI reference, five catalog searches, two object or folder
 listings with detail readers, one Figshare search, two discovery services,
-seven sets of deposit manifests, three public indexes and 32 link checks.
+seven sets of deposit manifests, four public indexes and 32 link checks.
 The other routes remain visible for manual review, including 18 examples
 outside animal scope and two retired routes. Inspect the method before
 interpreting a successful check.
@@ -202,7 +237,7 @@ interpreting a successful check.
 | `window` | The existing [Figshare searches](../../src/external_genomes/figshare.py) with [modified_since](https://docs.figshare.com/old_docs/api/articles/). Retain additional candidate files within each deposit, including alternate haplotypes. |
 | `discovery` | [DataCite dataset titles](https://api.datacite.org/dois) and [Europe PMC article titles](https://europepmc.org/RestfulWebService). A paper and a deposit are separate leads. |
 | `files` | File metadata for tracked public DOIs in [Zenodo](https://developers.zenodo.org/), CaltechDATA, [Dryad](https://datadryad.org/api/v2/docs/), Borealis, CUHK, Edmond and Harvard Dataverse. No content URLs are requested. |
-| `index` and `links` | GigaDB dataset DOIs, top-level folders in the Threatened Species and koala project buckets, and the public link sets of selected specialist pages. These indicate what to inspect next. A changed page alone cannot identify a new assembly. |
+| `index` and `links` | [ENA assemblies and WGS sets](#checking-the-ena-archive), GigaDB dataset DOIs, top-level folders in the Threatened Species and koala project buckets, and the public link sets of selected specialist pages. These indicate what to inspect next. A changed page alone cannot identify a new assembly. |
 | `manual` | Follow the site-specific `find`, `retrieve` and `terms` instructions. The register retains retired sites and examples outside the animal survey. |
 
 The first search covers the previous week with a one-day overlap. Later
