@@ -5,6 +5,8 @@ Keep its `catalog_id`, chosen object URL, sample, haplotype and date together.
 Choose one candidate accession **including its version**. Repeat for other
 plausible builds, including earlier versions. A single BioProject or paper can
 describe several assemblies and unrelated references.
+If the file listing lacks an accession, [follow citations back to the
+article](SEARCH.md#start-with-a-deposited-file-and-find-the-paper) and check which file the paper describes.
 
 ## Decide which question the evidence answers
 

@@ -351,6 +351,37 @@ work=$(mktemp -d)
 )
 ```
 
+### Start with a deposited file and find the paper
+
+A public file listing can lack an assembly accession even when a paper
+identifies the build. Keep the exact dataset DOI, version, file ID, name,
+size and any published checksum before looking for the paper.
+
+1. Look up the dataset DOI in [OpenAlex](https://help.openalex.org/api/get-single-entities/).
+   Try the DOI of the specific version and the dataset's base DOI separately
+   if the repository publishes both. Save both identifiers and their
+   relationship. A citation of the base DOI can refer to an older file.
+2. For each matching OpenAlex work, take the work ID beginning with `W`.
+   Use the [works filter](https://help.openalex.org/api/filtering/)
+   `filter=cites:W…` to find articles that refer to it. Check
+   `referenced_works` for the actual dataset ID. Follow the service's current
+   access and rate limits. If the dataset is missing, search for the
+   scientific name, strain, isolate and build name in article titles.
+3. Look up the article DOI in [Crossref](https://www.crossref.org/documentation/retrieve-metadata/rest-api/).
+   Inspect its references, any correction and the publisher's data records.
+   For an unedited article the linked PDF may contain the only data statement.
+   Check accession suffixes against the printed text. A PDF reader can append
+   a superscript citation number to a version number.
+4. Record the role of each accession. Check the BioSample, WGS series,
+   assembly report and chromosome assignments together. Articles often list
+   a guide assembly, raw reads and alternate haplotypes alongside the product.
+   If the paper cites another deposit, compare both file lists. A shared
+   species, study or project alone leaves the selected object unresolved.
+5. Keep the study-supported version separate from evidence about the
+   [file's actual sequences](CONTIGS.md). Record any differences in annotation,
+   organelles or unplaced contigs. Preserve unresolved versions and cite
+   the primary source in the [weekly review](WEEKLY.md#resolve-a-group).
+
 ### Compare with a local NCBI listing
 
 Run the [four-table comparison](README.md#discovery-and-local-comparison)
