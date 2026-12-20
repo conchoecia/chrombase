@@ -105,6 +105,31 @@ Check previous versions and alternative haplotypes before choosing an ID.
 If a matching length inventory points to another taxon, hold the species
 assignment for independent sample and sequence evidence.
 
+## Check the exact size of a plain FASTA
+
+For a deposit that lists the exact byte count of a single uncompressed
+FASTA, test a specific formatting hypothesis against a versioned report.
+
+```sh
+python3 scripts/compare_assembly_contigs.py size "$ACCESSION" "$REPORT" "$BYTES" \
+  --scope all --header name --width 60
+```
+
+Each record starts with `>`, one UTF-8 identifier and a line ending. The
+calculation counts every sequence byte and restarts line wrapping for each
+record. It assumes a final newline, no descriptions and no blank lines.
+Use `--width 0` for unwrapped sequences and `--crlf` for two-byte line endings.
+The header choices are the reported sequence name, the versioned sequence
+accession, or the assigned molecule for placed chromosomes. The index command
+above explains the four scopes.
+
+Do not use compressed sizes, rounded storage units or the size of an archive
+containing multiple files. An exact fit can support a release when a separate
+study, specimen or assembly statistic agrees. Many different sequences
+can have the same lengths and file size. Record every plausible version,
+scope and layout tested. A mismatch rules out only the stated formatting
+hypothesis. A chromosome-only fit leaves unplaced records untested.
+
 ## Trace a different scaffold layout
 
 ```sh

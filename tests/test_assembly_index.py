@@ -130,3 +130,67 @@ def test_index_command_checks_release_and_totals_before_publication(tmp_path):
     old = out.read_bytes()
     assert subprocess.run(cmd, cwd=tmp_path, capture_output=True).returncode
     assert out.read_bytes() == old
+
+
+@pytest.mark.parametrize("width", [0, 4, 6, 60])
+@pytest.mark.parametrize("eol", [b"\n", b"\r\n"])
+def test_plain_fasta_prediction_counts_each_record_separately(width, eol):
+    rows = reference()[:2]
+    rows[1] = rows[1]._replace(name="unit_β")
+    expected = bytearray()
+    for row in rows:
+        expected += b">" + row.name.encode() + eol
+        chunk = width or row.bp
+        for i in range(0, row.bp, chunk):
+            expected += b"A" * min(chunk, row.bp - i) + eol
+    r = inv.fasta_size(rows, len(expected), width=width, crlf=eol == b"\r\n")
+    assert r["size_agrees"] and r["predicted_bytes"] == len(expected)
+    assert r["observed_minus_predicted"] == 0
+    assert r["sequence_comparison"] == "untested"
+    assert r["bp"] == 18 and r["records"] == 2
+
+
+def test_fasta_size_subset_and_format_are_explicit():
+    ref = reference()
+    ref[0] = ref[0]._replace(molecule="1")
+    n = len(b">1\nAAAAAAAAAAAA\n")
+    fit = inv.fasta_size(ref, n, "placed", "molecule")
+    assert fit["size_agrees"] and fit["archive_excluded_records"] == 4
+    assert fit["archive_excluded_bp"] == 22
+    other = inv.fasta_size(ref, n, "placed", "name")
+    assert other["observed_minus_predicted"] == -3
+    assert not other["size_agrees"]
+    for kw in ({"width": -1}, {"scope": "invented"}, {"header": "molecule"}):
+        with pytest.raises(ValueError):
+            inv.fasta_size(ref, n, **kw)
+    with pytest.raises(ValueError, match="identifier"):
+        inv.fasta_size(reference(), n, "placed", "molecule")
+    with pytest.raises(ValueError):
+        inv.fasta_size(ref, 0)
+
+
+def test_fasta_size_cli_binds_accession(tmp_path):
+    path = tmp_path / "assembly_report.txt"
+    path.write_text(
+        f"# GenBank assembly accession: {GB}\n# "
+        + "\t".join(inv.COLUMNS)
+        + "\n"
+        + "Chr1\tassembled-molecule\t1\tChromosome\tCM000001.2\t<>\tna\tPrimary Assembly\t5\n"
+    )
+    size = len(b">CM000001.2\nAAA\nAA\n")
+    cmd = [
+        sys.executable,
+        str(ROOT / "scripts" / "compare_assembly_contigs.py"),
+        "size",
+        GB,
+        str(path),
+        str(size),
+        "--width",
+        "3",
+        "--header",
+        "accession",
+    ]
+    out = json.loads(subprocess.check_output(cmd, cwd=tmp_path))
+    assert out["accession"] == GB and out["size_agrees"]
+    cmd[3] = "GCA_000000011.1"
+    assert subprocess.run(cmd, cwd=tmp_path, capture_output=True).returncode

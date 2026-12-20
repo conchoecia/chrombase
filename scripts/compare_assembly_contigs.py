@@ -43,10 +43,18 @@ def parser():
     index.add_argument("fai", type=Path, help="Local five-column .fai or its gzip copy")
     index.add_argument("accession")
     index.add_argument("report", type=Path, help="NCBI assembly_report.txt or its gzip copy")
-    index.add_argument("--scope", choices=("all", "nuclear", "primary", "placed"), default="all")
+    index.add_argument("--scope", choices=inv.SCOPES, default="all")
     index.add_argument("--expected-records", type=int, help="Check source index completeness")
     index.add_argument("--expected-bp", type=int, help="Verify the source index span")
     index.add_argument("--members", type=Path, help="List both inventories and length copy counts")
+    size = sub.add_parser("size", help="Test the reported byte count of an uncompressed FASTA")
+    size.add_argument("accession")
+    size.add_argument("report", type=Path, help="Versioned NCBI assembly report")
+    size.add_argument("bytes", type=int, help="Exact reported file size in bytes")
+    size.add_argument("--scope", choices=inv.SCOPES, default="all")
+    size.add_argument("--header", choices=("name", "accession", "molecule"), default="name")
+    size.add_argument("--width", type=int, default=60, help="Bases per line, or 0 for unwrapped")
+    size.add_argument("--crlf", action="store_true", help="Use two-byte line endings")
     registry = sub.add_parser("refgenie", help="Compare a local FASTA with Refgenie v4 metadata")
     registry.add_argument("fasta", type=Path)
     registry.add_argument("accession")
@@ -73,6 +81,12 @@ def parser():
 
 
 def run(args):
+    if args.command == "size":
+        _, entries = inv.assembly_report(args.report, args.accession)
+        result = inv.fasta_size(
+            entries, args.bytes, args.scope, args.header, args.width, args.crlf
+        )
+        return dict(accession=args.accession, **result)
     if args.command == "profile":
         with nullcontext(sys.stdin.buffer) if args.fasta == "-" else open(args.fasta, "rb") as inp:
             return ev.save_profile(inp, args.output, args.min_gap, args.window, args.expected_bp)

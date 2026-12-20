@@ -6,7 +6,10 @@ import gzip
 from pathlib import Path
 import re
 
-Sequence = namedtuple("Sequence", "name role location sequence_id bp genbank unit", defaults=("",))
+Sequence = namedtuple(
+    "Sequence", "name role location sequence_id bp genbank unit molecule", defaults=("", "")
+)
+SCOPES = ("all", "nuclear", "primary", "placed")
 COLUMNS = (
     "Sequence-Name",
     "Sequence-Role",
@@ -64,7 +67,7 @@ def assembly_report(path, accession):
                 raise ValueError("Invalid or duplicate sequence accession")
             seen.add(seq)
             gb = row[4] if (is_genbank or row[5] == "=") and row[4] != "na" else ""
-            entries.append(Sequence(row[0], row[1], row[3], seq, int(row[8]), gb, row[7]))
+            entries.append(Sequence(row[0], row[1], row[3], seq, int(row[8]), gb, row[7], row[2]))
     if headers.get("GenBank" if is_genbank else "RefSeq") != accession or not entries:
         raise ValueError("Requested assembly version absent from report")
     return headers.get("GenBank", ""), entries
@@ -158,21 +161,74 @@ def read_index(path):
     return rows
 
 
-def compare_index(records, entries, scope="all", members=None):
-    """Measure a named inventory without inferring base identity from lengths."""
+def _select_scope(entries, scope):
     if scope == "all":
         selected = entries
     elif scope == "nuclear":
         organelles = {"Mitochondrion", "Plastid", "Chloroplast"}
-        selected = [r for r in entries if r.location not in organelles and r.unit != "non-nuclear"]
+        selected = [
+            r for r in entries
+            if r.location not in organelles and "non-nuclear" not in r.unit.lower()
+        ]
     elif scope == "primary":
         selected = [r for r in entries if r.unit == "Primary Assembly"]
     elif scope == "placed":
         selected = [
-            r for r in entries if r.role == "assembled-molecule" and r.location == "Chromosome"
+            r for r in entries
+            if r.role == "assembled-molecule" and r.location.lower() in ("chromosome", "linkage group")
         ]
     else:
         raise ValueError("Unknown assembly scope")
+    return selected
+
+
+def fasta_size(entries, observed, scope="all", header="name", width=60, crlf=False):
+    """Predict the byte count of one explicitly specified uncompressed FASTA layout.
+
+    Every header has a single identifier, no description and one leading '>'.
+    Every line, including each record's last line, has a line ending.
+    Sequence wrapping restarts at each record. Zero width means unwrapped.
+    """
+    if observed < 1 or width < 0:
+        raise ValueError("Expected positive file size and nonnegative line width")
+    fields = {"name": "name", "accession": "sequence_id", "molecule": "molecule"}
+    if header not in fields or (header == "molecule" and scope != "placed"):
+        raise ValueError("Expected name, accession or a molecule label in the placed scope")
+    selected = _select_scope(entries, scope)
+    if not selected:
+        raise ValueError("Empty archive scope")
+    ending = 2 if crlf else 1
+    header_bytes = sequence_lines = bp = 0
+    for row in selected:
+        label = getattr(row, fields[header])
+        if not label or label.lower() == "na" or not label.isprintable():
+            raise ValueError("Missing or invalid FASTA identifier")
+        header_bytes += 1 + len(label.encode("utf-8")) + ending
+        sequence_lines += (row.bp + width - 1) // width if width else 1
+        bp += row.bp
+    predicted = header_bytes + bp + sequence_lines * ending
+    return dict(
+        scope=scope,
+        header=header,
+        width=width,
+        line_ending="CRLF" if crlf else "LF",
+        records=len(selected),
+        bp=bp,
+        archive_excluded_records=len(entries) - len(selected),
+        archive_excluded_bp=sum(row.bp for row in entries) - bp,
+        header_bytes=header_bytes,
+        sequence_line_ending_bytes=sequence_lines * ending,
+        predicted_bytes=predicted,
+        observed_bytes=observed,
+        observed_minus_predicted=observed - predicted,
+        size_agrees=observed == predicted,
+        sequence_comparison="untested",
+    )
+
+
+def compare_index(records, entries, scope="all", members=None):
+    """Measure a named inventory without inferring base identity from lengths."""
+    selected = _select_scope(entries, scope)
     if not records or not selected:
         raise ValueError("Empty index or archive scope")
     local = Counter(r.bp for r in records)
