@@ -14,7 +14,7 @@ from tempfile import NamedTemporaryFile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from external_genomes import contig_evidence as ev, assembly_inventory as inv, trace_blocks  # noqa: E402
 from external_genomes import file_manifest, gap_evidence, registry_evidence  # noqa: E402
-from external_genomes import component_layout, profile_scan  # noqa: E402
+from external_genomes import component_layout, path_evidence, profile_scan  # noqa: E402
 
 
 def parser():
@@ -40,6 +40,11 @@ def parser():
     layout.add_argument("assembly", type=Path, help="Profile of the assembled records")
     layout.add_argument("components", type=Path, help="Profile of the input scaffolds")
     layout.add_argument("--members", type=Path, help="New TSV of verified component placements")
+    paths = sub.add_parser("paths", help="Verify signed explicit-gap paths against a product profile")
+    paths.add_argument("product", type=Path, help="Completed profile of the published product")
+    paths.add_argument("layout", type=Path, help="Signed .assembly paths with explicit hic_gap entries")
+    paths.add_argument("draft", help="Input FASTA or - for stdin")
+    paths.add_argument("--members", type=Path, help="New TSV of paths and product records")
     gaps = sub.add_parser("gaps", help="Compare gap locations with NCBI coordinate metadata")
     gaps.add_argument("profile", type=Path)
     gaps.add_argument("accession")
@@ -138,6 +143,15 @@ def run(args):
 
         def evaluate(handle):
             return component_layout.place(assembly, components, handle)
+
+    elif args.command == "paths":
+        product = ev.read_profile(args.product)
+        with args.layout.open("rb") as handle:
+            layout = path_evidence.read_layout(ev.binary_input(handle))
+
+        def evaluate(handle):
+            with nullcontext(sys.stdin.buffer) if args.draft == "-" else open(args.draft, "rb") as src:
+                return path_evidence.verify(product, layout, ev.binary_input(src), handle)
 
     elif args.command == "scan":
 

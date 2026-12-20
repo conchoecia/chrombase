@@ -253,6 +253,47 @@ and report the component counts, additional gap bases and input version.
 A complete placement describes a compatible layout. It cannot establish the
 sample, submission history or biological correctness of a join.
 
+## Verify a supplied path for every product record
+
+A draft record can be cut into several pieces. If the source supplies the
+paths, check them directly against a profile of the finished product.
+
+```sh
+python3 "$tool" paths product.tsv.gz final.assembly.gz draft.fa.gz --members paths.tsv
+```
+
+Use `-` for the draft to read standard input. The command works locally.
+It holds the product profile, path definitions and placed draft material
+in memory. The output contains counts, ordinals and digests. The draft
+inventory digest covers each identifier, a zero byte and the binary
+SHA-256 of its uppercase sequence in input order. The product inventory
+digest covers each length and forward SHA-256 in profile order. The
+layout digest covers the decompressed file. Verify file versions,
+published checksums and access terms separately.
+
+Use the explicit-gap form of a signed `.assembly` file. Each header gives
+`>label`, a consecutive one-based index and a length. Adjacent definitions
+such as `piece:::fragment_1` and `piece:::fragment_2` partition draft record
+`piece` in header order. Their widths must sum to its length, including
+any omitted pieces. Use exact draft identifiers. A path is one line of
+signed indices. Negative indices reverse-complement the indicated
+interval. A `hic_gap` or `hic_gap_1` definition inserts its specified
+number of Ns. Only these synthetic gap indices can be reused. No gap
+is assumed between adjacent intervals.
+
+The command hashes each ordered path and compares its full length and
+forward digest with a product record. Each copy can be consumed once.
+When several product records are identical, the chosen ordinal is one
+possible assignment. A complete result accounts for every product record.
+It can coexist with unplaced draft material. Check `unplaced_component_bp`
+and `draft_records_outside_layout`. Keep draft and product releases
+separate. If a layout had to be inferred, label the inference and retain
+the original evidence even when every resulting record agrees.
+
+For DNA Zoo releases, follow the [data usage statement](https://www.dnazoo.org/usage)
+and cite the [scaffolding method](https://doi.org/10.1126/science.aal3327)
+and the study supplying the draft.
+
 ## Trace a different scaffold layout
 
 ```sh
