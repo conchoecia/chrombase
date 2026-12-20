@@ -14,6 +14,7 @@ from tempfile import NamedTemporaryFile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from external_genomes import contig_evidence as ev, assembly_inventory as inv, trace_blocks  # noqa: E402
 from external_genomes import file_manifest, gap_evidence, registry_evidence  # noqa: E402
+from external_genomes import profile_scan  # noqa: E402
 
 
 def parser():
@@ -27,6 +28,10 @@ def parser():
     )
     profile.add_argument("--window", type=int, default=4096, help="Bases per sample")
     profile.add_argument("--expected-bp", type=int, help="Verify total span before publishing")
+    scan = sub.add_parser("scan", help="Find candidate pairs in a list of completed profiles")
+    scan.add_argument("manifest", type=Path, help="TSV of id, profile and sha256")
+    scan.add_argument("--matches", dest="members", type=Path, required=True, help="New lead TSV")
+    scan.add_argument("--min-non-n", type=int, default=50000, help="Minimum non-N bases per shared unit")
     pair = sub.add_parser("compare", help="Compare two completed profiles")
     pair.add_argument("left", type=Path)
     pair.add_argument("right", type=Path)
@@ -123,6 +128,11 @@ def run(args):
                 return trace_blocks.trace(
                     src, dst, handle, args.min_gap, args.min_segment, args.search_bp
                 )
+    elif args.command == "scan":
+
+        def evaluate(handle):
+            return profile_scan.scan(args.manifest, handle, args.min_non_n)
+
     elif args.command == "refgenie":
 
         def evaluate(handle):

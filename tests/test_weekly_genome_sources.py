@@ -1105,6 +1105,18 @@ def test_comparisons_recheck_both_sides_and_leave_intake_unchanged(tmp_path, tax
     weekly.write(checks, rel.FIELDS, [draft, full, replacement])
     assert weekly.refresh(args, DAY + timedelta(minutes=1)) == 0
     assert all((current / f"{n}.tsv").read_bytes() == b for n, b in prior.items())
+
+    def lookup_pair(k, target):
+        rows = list(weekly.table(current / "match_index.tsv"))
+        assert len({(x["catalog_id"], x["target"]) for x in rows}) == len(rows)
+        return next(r for r in rows if r["catalog_id"] == k and r["target"] == target)
+
+    pair = lookup_pair(key, ACC)
+    assert pair["proposal"] == ACC and pair["comparison_states"] == "unchanged"
+    assert "release / same_records" in pair["check_performed"]
+    assert full["result"] in pair["result"] and full["hold"] in pair["holds"]
+    assert pair["evidence_sha256"] == full["evidence_sha256"]
+    assert not lookup_pair(alt, PAIR)["proposal"]
     work = saved(current / "relationship_work.tsv")
     assert work[key]["proposal"] == work[key]["complete_records"] == ACC
     assert work[key]["next_action"] == "review_hold" and work[key]["flags"] == "check_names"
@@ -1120,6 +1132,10 @@ def test_comparisons_recheck_both_sides_and_leave_intake_unchanged(tmp_path, tax
     assert not changed[key]["proposal"] and not changed[key]["complete_records"]
     assert not changed[alt]["draft"] and changed[alt]["next_action"] == "recheck_evidence"
     assert "archive_changed" in changed[alt]["flags"]
+    pair = lookup_pair(key, ACC)
+    assert not pair["proposal"] and pair["comparison_states"] == "stale"
+    assert "archive_changed" in pair["result"]
+
     assert len(list(weekly.table(current / "relationships.tsv"))) == 3
     catalog.write([external(license="new terms")], sample)
     assert weekly.refresh(args, DAY + timedelta(minutes=3)) == 0
@@ -1358,4 +1374,48 @@ def test_log_every_target_including_cross_species_spans_and_suggestions(taxdump)
     }
     assert all(
         r["source_value"] and r["target_value"] and r["result"] == "review_only" for r in suggestions
+    )
+
+
+def test_pair_index_links_methods_to_outcomes_and_keeps_review_leads_separate():
+    audit = weekly.match_checks
+    source = "Example:1"
+    checked = {source: {"matched_ncbi": ACC}}
+    entry = dict(
+        catalog_id=source,
+        target=ACC,
+        target_kind="archive",
+        check_performed="total_length",
+        criterion="within tolerance",
+        result="close_span",
+        target_url="https://example.org/build",
+    )
+    hint = dict(
+        entry,
+        target_kind="suggestion",
+        check_performed="species_example",
+        result="review_only",
+    )
+    with pytest.raises(ValueError, match="no metadata check"):
+        list(audit.pair_index(checked, [hint], [], {}))
+    sample = [
+        entry,
+        hint,
+        dict(hint, target=PAIR),
+        dict(entry, target_kind="source", target="Peer:1"),
+    ]
+    rows = list(audit.pair_index(checked, sample, [{"accession": ""}], {}))
+    assert rows == list(audit.pair_index(checked, reversed(sample), [], {}))
+    by_target = {r["target"]: r for r in rows}
+    assert len(by_target) == len(rows) == 3
+    hit = by_target[ACC]
+    assert hit["positive_archive_screen"] == "yes" and hit["checks"] == 2
+    assert hit["check_performed"].startswith("[1] metadata / total_length")
+    assert "[2] review lead / species_example" in hit["check_performed"]
+    assert hit["result"] == "[1] close_span | [2] review_only"
+    assert all(not x["proposal"] for x in rows)
+    assert (
+        by_target[PAIR]["positive_archive_screen"]
+        == by_target["Peer:1"]["positive_archive_screen"]
+        == "no"
     )

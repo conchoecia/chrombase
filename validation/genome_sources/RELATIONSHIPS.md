@@ -7,10 +7,13 @@ a separate source entry whose relationship is still open.
 
 ## Weekly review
 
-1. Run the [weekly survey](WEEKLY.md) with the usual catalogs. Inspect
-   `match_checks.tsv`, `shared_files.tsv` and `review_links.tsv` in the
-   current snapshot. The first table gives the check for each screen hit.
-   The last includes suggestions such as a same-species example.
+1. Run the [weekly survey](WEEKLY.md) with the usual catalogs. Start with
+   `match_index.tsv` for one row per source and target. Read each numbered
+   check alongside the result with the same number. Use `match_checks.tsv`
+   for the underlying metadata values and `relationships.tsv` for the
+   reviewed evidence, counts and reasons to reopen a comparison. Inspect
+   `shared_files.tsv` for file conflicts and `review_links.tsv` for leads
+   such as a same-species example.
 2. Identify the particular object and the role of each candidate. A
    citation may refer to a draft, a superseded assembly or another sample.
    Verify identifiers against the project, specimen, methods and article
@@ -76,6 +79,15 @@ If a second version has identical content, retain that version as a
 separate comparison and explain which ID is preferred and why.
 
 ## Reading the handoff
+
+* A row in `match_index.tsv` can describe a positive screen, a lead,
+  a control or an earlier comparison. Use `positive_archive_screen=yes`
+  to reproduce just the pairs in the duplicate screen. A positive screen
+  can coexist with a failed sequence check. Only the active proposals
+  appear in `proposal`. Always read the holds and the comparison states.
+  The numbers link methods with outcomes within one row of one snapshot.
+  Compare releases across snapshots using the catalog ID, versioned target
+  and evidence hashes. Source-only findings stay in `relationships.tsv`.
 
 - `relationships.tsv` retains every submitted check with its state,
   reason and archive status. Source changes, archive changes, absent

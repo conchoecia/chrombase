@@ -72,6 +72,35 @@ Windows with more than 10% Ns are omitted. Equal samples can miss changes
 between windows. No exact block match also leaves open the possibility of
 shorter matching stretches or a shifted boundary.
 
+## Find matches across a collection
+
+A provider can change the specimen label or use a different taxon name.
+The local `scan` command looks for shared sequence content before using
+any of those labels. Create a private, tab-separated list with columns
+`id`, `profile` and `sha256`. Use distinct IDs for archive versions,
+members and haplotypes. Paths are relative to the list unless absolute.
+The digest is the SHA-256 of the complete compressed profile file.
+
+```sh
+python3 scripts/compare_assembly_contigs.py scan profiles.tsv \
+  --matches leads.tsv --min-non-n 50000
+```
+
+The scan checks complete multisets of forward records, whole records
+allowing reversal, and blocks allowing reversal. This preserves the copy
+counts while ignoring the order of records. It separately counts exact
+shared records and blocks with at least the indicated number of non-N
+bases. A full multiset hit is reported even if all records are short.
+The two denominators overlap because a whole record can also be a block.
+Keep them separate.
+
+Each lead names both profiles and their digests, settings, checks and
+outcomes. A pair with no reported lead may still share short or changed
+sequences. Verify a lead with `compare --members` before reviewing its
+sample, version, assembly scope or relationship. The scan loads one full
+profile at a time and retains an index of large units. Many similar
+assemblies can produce a large number of pairs.
+
 ## Check a published file checksum
 
 When the depositor lists a file MD5, start with the two text files in the

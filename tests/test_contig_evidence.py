@@ -369,3 +369,92 @@ def test_terminal_padding_and_altered_interior_gaps_are_separate(tmp_path):
     assert result["terminal_gap_bp"] == 6
     assert result["records_matching_after_terminal_trim"] == 1
     assert result["ordered_block_length_matches"] == 2
+
+
+def scan_fixture(tmp_path, sequences):
+    from hashlib import sha256
+
+    path = tmp_path / "input.tsv"
+    with path.open("w", newline="") as out:
+        writer = csv.writer(out, delimiter="\t", lineterminator="\n")
+        writer.writerow(["id", "profile", "sha256"])
+        for name, raw in sequences.items():
+            profile(tmp_path, raw, name)
+            writer.writerow([name, name, sha256((tmp_path / name).read_bytes()).hexdigest()])
+    return path
+
+
+def test_profile_scan_partial_records_reversals_layouts_and_duplicate_copies(tmp_path):
+    from external_genomes import profile_scan
+
+    rows = {
+        "left": b">one\nACAA\n>two\nACAA\n",
+        "copy": b">another\naCaA\n>same\nACAA\n",
+        "rev": b">r1\nTTGT\n>r2\nTTGT\n",
+        "gap": b">assembled\nACAANNNNNACAA\n",
+        "once": b">single\nACAA\n",
+        "other": b">unrelated\nCCGG\n",
+    }
+    manifest = scan_fixture(tmp_path, rows)
+    out = io.StringIO()
+    result = profile_scan.scan(manifest, out, 4)
+    assert result == dict(profiles=6, pairs=15, leads=10, min_non_n=4)
+    checks = list(csv.DictReader(io.StringIO(out.getvalue()), delimiter="\t"))
+    hits = {(r["left_id"], r["right_id"]): r for r in checks}
+    assert len(hits) == len(checks) == 10
+    assert all(r["check_performed"] and r["result"] for r in checks)
+    assert hits["copy", "left"]["result"] == "full_forward_candidate"
+    assert hits["left", "rev"]["result"] == "full_strand_candidate"
+    assert hits["left", "rev"]["shared_record_bp"] == "8"
+    assert hits["gap", "left"]["result"] == "block_set_candidate"
+    assert hits["gap", "left"]["shared_large_blocks"] == "2"
+    single = hits["left", "once"]
+    assert single["result"] == "shared_record_or_block"
+    assert single["shared_large_records"] == "1" and single["shared_record_bp"] == "4"
+    assert single["shared_large_blocks"] == "1" and single["shared_block_bp"] == "4"
+    assert all("other" not in pair for pair in hits)
+    # Full multiset checks are independent of the large-unit threshold.
+    assert profile_scan.scan(manifest, io.StringIO(), 5)["leads"] == 6
+    with pytest.raises(ValueError, match="Positive"):
+        profile_scan.scan(manifest, io.StringIO(), 0)
+
+
+def test_profile_scan_cli_uses_relative_paths_and_never_replaces_output(tmp_path):
+    manifest = scan_fixture(tmp_path, {"a": b">a\nAAC\n", "b": b">b\nAAC\n"})
+    dest = tmp_path / "matches.tsv"
+    cmd = [
+        sys.executable,
+        str(ROOT / "scripts/compare_assembly_contigs.py"),
+        "scan",
+        str(manifest),
+        "--matches",
+        str(dest),
+    ]
+    result = subprocess.run(cmd, capture_output=True, text=True, check=True)
+    assert json.loads(result.stdout)["leads"] == 1
+    previous = dest.read_bytes()
+    assert str(tmp_path) not in dest.read_text()
+    assert subprocess.run(cmd, capture_output=True).returncode
+    assert dest.read_bytes() == previous
+    manifest.write_text(manifest.read_text().replace("\nb\t", "\na\t"))
+    new_dest = tmp_path / "new.tsv"
+    result = subprocess.run(cmd[:-1] + [str(new_dest)], capture_output=True, text=True)
+    assert result.returncode and "distinct ID" in result.stderr
+    assert not new_dest.exists()
+
+
+def test_profile_scan_rejects_missing_or_changed_profile_evidence(tmp_path):
+    from hashlib import sha256
+    from external_genomes import profile_scan
+
+    path = scan_fixture(tmp_path, {"a": b">a\nAAA\n"})
+    with pytest.raises(ValueError, match="at least two"):
+        profile_scan.scan(path, io.StringIO())
+    profile(tmp_path, b">b\nAAA\n", "b", gap=4)
+    with path.open("a") as f:
+        f.write("b\tb\t" + sha256((tmp_path / "b").read_bytes()).hexdigest() + "\n")
+    with pytest.raises(ValueError, match="same profiling"):
+        profile_scan.scan(path, io.StringIO())
+    (tmp_path / "a").write_bytes(b"changed")
+    with pytest.raises(ValueError, match="checksum"):
+        profile_scan.scan(path, io.StringIO())

@@ -81,7 +81,14 @@ text. Store local annotations separately from the immutable snapshots.
 
 ### Check the evidence behind each match
 
-Start with `match_checks.tsv`. Each row identifies the catalog record, target
+Start with `match_index.tsv`. It lists each source–target pair once and
+gives each check the same number as its result. Filter on
+`positive_archive_screen=yes` for the duplicate-screen pairs. Review
+leads, reported drafts and stale comparisons can also have entries in
+this index. The `proposal` and `holds` columns give the current review
+decision. The index preserves contrary results for the same target.
+
+Open `match_checks.tsv` for details. Each row identifies the catalog record, target
 and test performed, both observed values, the criterion and the outcome.
 A match can have several rows. These cover shared identifiers, declarations,
 draft inputs, matching chromosome lengths, similar total spans and files

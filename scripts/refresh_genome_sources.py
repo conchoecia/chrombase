@@ -503,11 +503,8 @@ def outputs(
     )
     save("screen", columns, checked.values())
     links = list(triage.review_links(checked, reference, tax))
-    save(
-        "match_checks",
-        match_checks.FIELDS,
-        match_checks.audit(checked, reference, chrom, lengths, tax, links),
-    )
+    audit = list(match_checks.audit(checked, reference, chrom, lengths, tax, links))
+    save("match_checks", match_checks.FIELDS, audit)
     conflicts = [r for r in checked.values() if r["shared_file_ids"]]
     save("shared_files", columns, conflicts)
     changes = list(triage.changes(previous, checked))
@@ -517,7 +514,13 @@ def outputs(
     save("decisions", triage.DECISIONS, stash.get("decisions", {}).values())
     cohort = list(triage.watch(stash.get("cohort", {}), checked, reference))
     comparison_counts = relationships.export(
-        save, checked, reference, stash.get("comparisons", []), prior_work, cohort
+        save,
+        checked,
+        reference,
+        stash.get("comparisons", []),
+        prior_work,
+        cohort,
+        audit=audit,
     )
     save("watch", triage.TRACKING, cohort)
     watch_delta = [
@@ -566,6 +569,9 @@ def outputs(
         f"The external inventory has {len(checked):,} catalog IDs. {len(changes):,} entered or changed "
         f"since the last snapshot. {len(candidates):,} are candidates for review after refresh holds.",
         "These are source records. Multiple releases and copies can refer to the same genome.",
+        "",
+        f"See match_index.tsv for the numbered checks and outcomes on {counts['indexed_pairs']:,} "
+        "source–target pairs, including leads and previous comparisons.",
         "",
         f"Of {counts['comparisons']:,} comparison records, {counts['stale_comparisons']:,} need "
         f"a recheck. {counts['proposed_sources']:,} source IDs have a proposed release. "

@@ -3,7 +3,7 @@
 from collections import defaultdict
 import re
 
-from validation.genome_sources import feeds, source_guide, triage
+from validation.genome_sources import feeds, match_checks, source_guide, triage
 
 COUNTS = "source_count source_bp archive_count archive_bp matched_count matched_bp".split()
 FIELDS = (
@@ -238,7 +238,7 @@ def groups(watch, items):
         )
 
 
-def export(save, checked, listing, evidence_rows, previous, watch=()):
+def export(save, checked, listing, evidence_rows, previous, watch=(), audit=None):
     accessions = set(listing) | {r["accession"] for r in evidence_rows if r["accession"]}
     keys = {
         a: dict(
@@ -252,6 +252,11 @@ def export(save, checked, listing, evidence_rows, previous, watch=()):
     items = {r["catalog_id"]: r for r in work(checked, comparisons)}
     delta = list(changes(previous, items)) if previous is not None else []
     cohort = list(groups(watch, items))
+    pairs = (
+        [] if audit is None else list(match_checks.pair_index(checked, audit, comparisons, items))
+    )
+    if audit is not None:
+        save("match_index", match_checks.PAIR_FIELDS, pairs)
     save("relationship_groups", GROUPS, cohort)
     save("archive_keys", KEYS, keys.values())
     save("relationships", RESULT, comparisons)
@@ -259,6 +264,7 @@ def export(save, checked, listing, evidence_rows, previous, watch=()):
     save("relationship_changes", CHANGES, delta)
     return dict(
         comparisons=len(comparisons),
+        indexed_pairs=len(pairs),
         groups_with_proposal=sum(bool(r["proposal"]) for r in cohort),
         groups_to_recheck=sum(r["status"] == "recheck" for r in cohort),
         stale_comparisons=sum(r["state"] == "stale" for r in comparisons),

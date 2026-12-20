@@ -200,3 +200,60 @@ def audit(checked, listing, chrom, lengths, tax, links):
                 "review_only",
                 link["accession_url"],
             )
+
+
+PAIR_FIELDS = (
+    "catalog_id target positive_archive_screen proposal checks check_performed result "
+    "comparison_states holds evidence_sha256 landing_url target_urls"
+).split()
+
+
+def pair_index(checked, audit_rows, comparisons, work):
+    """Number the methods and results for each source and target, including failed rechecks."""
+    pairs = defaultdict(list)
+    archive_checks = set()
+    for row in audit_rows:
+        key = row["catalog_id"], row["target"]
+        kind = row["target_kind"]
+        if kind == "archive":
+            archive_checks.add(key)
+        label = "review lead" if kind == "suggestion" else "metadata"
+        method = f"{label} / {row['check_performed']} — {row['criterion']}"
+        pairs[key].append((method, row["result"], "", "", row["target_url"]))
+    hits = {
+        (k, acc)
+        for k, row in checked.items()
+        for acc in filter(None, row.get("matched_ncbi", "").split(";"))
+    }
+    if not hits <= archive_checks:
+        raise ValueError("A positive archive screen pair has no metadata check")
+    for row in comparisons:
+        if not row["accession"]:
+            continue  # A source-only finding has no counterpart.
+        key = row["catalog_id"], row["accession"]
+        state = row["state"]
+        if row["reason"]:
+            state += f" ({row['reason']})"
+        method = f"{row['role']} / {row['finding']} — {row['check_performed']}"
+        result = f"{state} — {row['result']}"
+        pairs[key].append(
+            (method, result, row["state"], row["evidence_sha256"], row["evidence_url"])
+        )
+
+    for (source, target), tests in sorted(pairs.items()):
+        item = work.get(source, {})
+        methods, results, states, digests, urls = zip(*sorted(tests))
+        yield dict(
+            catalog_id=source,
+            target=target,
+            positive_archive_screen="yes" if (source, target) in hits else "no",
+            proposal=target if target in item.get("proposal", "").split(";") else "",
+            checks=len(tests),
+            check_performed=" | ".join(f"[{i}] {v}" for i, v in enumerate(methods, 1)),
+            result=" | ".join(f"[{i}] {v}" for i, v in enumerate(results, 1)),
+            comparison_states=triage.joined(states),
+            holds=item.get("flags", ""),
+            evidence_sha256=triage.joined(digests),
+            landing_url=checked.get(source, {}).get("landing_url", ""),
+            target_urls=triage.joined(urls),
+        )
