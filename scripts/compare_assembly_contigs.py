@@ -13,7 +13,7 @@ from tempfile import NamedTemporaryFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from external_genomes import contig_evidence as ev, assembly_inventory as inv, trace_blocks  # noqa: E402
-from external_genomes import registry_evidence  # noqa: E402
+from external_genomes import file_manifest, registry_evidence  # noqa: E402
 
 
 def parser():
@@ -47,6 +47,13 @@ def parser():
     index.add_argument("--expected-records", type=int, help="Check source index completeness")
     index.add_argument("--expected-bp", type=int, help="Verify the source index span")
     index.add_argument("--members", type=Path, help="List both inventories and length copy counts")
+    manifest = sub.add_parser("manifest", help="Compare a published file MD5 with an NCBI manifest")
+    manifest.add_argument("accession")
+    manifest.add_argument("report", type=Path, help="NCBI assembly report, plain or gzip")
+    manifest.add_argument("manifest", type=Path, help="Text checksum file from the same archive folder")
+    manifest.add_argument("md5", help="Depositor MD5 of the selected file")
+    manifest.add_argument("--form", choices=file_manifest.FORMS, required=True)
+    manifest.add_argument("--bytes", type=int, help="Reported size of the selected file")
     size = sub.add_parser("size", help="Test the reported byte count of an uncompressed FASTA")
     size.add_argument("accession")
     size.add_argument("report", type=Path, help="Versioned NCBI assembly report")
@@ -81,6 +88,10 @@ def parser():
 
 
 def run(args):
+    if args.command == "manifest":
+        return file_manifest.compare(
+            args.accession, args.report, args.manifest, args.form, args.md5, args.bytes
+        )
     if args.command == "size":
         _, entries = inv.assembly_report(args.report, args.accession)
         result = inv.fasta_size(

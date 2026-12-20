@@ -14,6 +14,7 @@ article](SEARCH.md#start-with-a-deposited-file-and-find-the-paper) and check whi
 |---|---|
 | The source names a versioned assembly in the selected file or release manifest | Record that attribution and check its current, previous or suppressed status. |
 | A GFF build directive names an accession | It identifies the annotation's coordinate system. Check which FASTA the annotation uses. |
+| A [file checksum](#check-a-published-file-checksum) agrees with the archive manifest | Keep the file representation and size with the evidence. Check aliases and release status before assigning an ID. |
 | Every record name and length agrees | Both inventories agree. Base changes, masking and revised chromosome names still require checks. |
 | All complete sequence digests agree in both directions with matching copy counts | The normalized record contents agree. Check the sample, roles and chromosome assignments before combining releases. |
 | Every scaffold block occurs in the draft | The final assembly can use those draft sequences. Review omissions, split points, overlaps, orientation and new joins. Keep the scaffolded product separate. |
@@ -70,6 +71,42 @@ checks the beginning, middle and end. The default `--window` is 4,096 bases.
 Windows with more than 10% Ns are omitted. Equal samples can miss changes
 between windows. No exact block match also leaves open the possibility of
 shorter matching stretches or a shifted boundary.
+
+## Check a published file checksum
+
+When the depositor lists a file MD5, start with the two text files in the
+[NCBI assembly folder](https://www.ncbi.nlm.nih.gov/datasets/docs/v2/data-processing/policies-annotation/genomeftp/).
+Keep the versioned assembly report and the checksum list for the same
+release. Choose the representation of the **selected source file**.
+These checks work without either FASTA.
+
+| Selected file | NCBI text file | Option |
+|---|---|---|
+| Plain genomic FASTA | `uncompressed_checksums.txt` when available | `--form plain` |
+| Gzip genomic FASTA | `md5checksums.txt` | `--form gzip` |
+
+For a plain file, set `ACCESSION` to the full assembly version and
+`SOURCE_MD5` to the depositor's file checksum. Pass the optional size in
+bytes if the source lists it.
+
+```sh
+python3 "$tool" manifest "$ACCESSION" assembly_report.txt uncompressed_checksums.txt \
+  "$SOURCE_MD5" --form plain --bytes "$SOURCE_BYTES"
+```
+
+The command verifies the report's version and MD5 against the manifest,
+then selects the whole-genome filename with the same prefix. It skips
+coding sequence files and nested directories. The plain manifest also
+provides byte counts and a CRC32 for checking the report. A matching MD5
+with a contradictory byte count gives `size_conflict`. The gzip manifest
+has no byte count, so `size_match` is `null`.
+
+Treat `matching_md5` as file-level evidence. A match can occur in multiple
+releases. With `different_md5`, check the sequences if possible. Header
+changes, wrapping and recompression can each change a file checksum.
+Keep zip archives, bundles and replacement files separate from the
+selected FASTA. MD5 here is a comparison with published metadata and
+does not authenticate the depositor or the archive.
 
 ## Start with an index if the source publishes one
 
