@@ -224,6 +224,35 @@ can have the same lengths and file size. Record every plausible version,
 scope and layout tested. A mismatch rules out only the stated formatting
 hypothesis. A chromosome-only fit leaves unplaced records untested.
 
+## Verify complete components from saved profiles
+
+When the full block multisets agree but the record paths differ, test whether
+every scaffold in one file occurs intact in the other. Put the proposed
+chromosome product first and the input scaffolds second.
+
+```sh
+python3 "$tool" layout chromosomes.tsv.gz scaffolds.tsv.gz --members placements.tsv
+```
+
+The check uses previously verified profiles with the same gap threshold.
+It compares uppercase block hashes in both orientations. Each component must
+occur exactly once. The offsets must preserve its block order and internal
+gap lengths. Both ends must fit, and every base in the product must be
+accounted for by a component or an intervening N run. A record containing
+one component also needs a whole-record digest match.
+
+The optional TSV gives record numbers, names, zero-based half-open coordinates
+in the product, strand and preceding gap size after accounting for the
+component ends. Adjacent runs of Ns have no visible boundary. Their lengths
+can show that an end fits, but cannot establish where each N originated.
+
+A repeated block, an ambiguous strand, an all-N record, a changed internal
+gap or an incomplete placement stops the check before it writes the table.
+Record that result as inconclusive. For successful tests, keep both releases
+and report the component counts, additional gap bases and input version.
+A complete placement describes a compatible layout. It cannot establish the
+sample, submission history or biological correctness of a join.
+
 ## Trace a different scaffold layout
 
 ```sh

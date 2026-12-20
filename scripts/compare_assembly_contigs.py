@@ -14,7 +14,7 @@ from tempfile import NamedTemporaryFile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from external_genomes import contig_evidence as ev, assembly_inventory as inv, trace_blocks  # noqa: E402
 from external_genomes import file_manifest, gap_evidence, registry_evidence  # noqa: E402
-from external_genomes import profile_scan  # noqa: E402
+from external_genomes import component_layout, profile_scan  # noqa: E402
 
 
 def parser():
@@ -36,6 +36,10 @@ def parser():
     pair.add_argument("left", type=Path)
     pair.add_argument("right", type=Path)
     pair.add_argument("--members", type=Path, help="Create a TSV with matched and unmatched intervals")
+    layout = sub.add_parser("layout", help="Check complete scaffold placements using saved profiles")
+    layout.add_argument("assembly", type=Path, help="Profile of the assembled records")
+    layout.add_argument("components", type=Path, help="Profile of the input scaffolds")
+    layout.add_argument("--members", type=Path, help="New TSV of verified component placements")
     gaps = sub.add_parser("gaps", help="Compare gap locations with NCBI coordinate metadata")
     gaps.add_argument("profile", type=Path)
     gaps.add_argument("accession")
@@ -128,6 +132,13 @@ def run(args):
                 return trace_blocks.trace(
                     src, dst, handle, args.min_gap, args.min_segment, args.search_bp
                 )
+    elif args.command == "layout":
+        assembly = ev.read_profile(args.assembly)
+        components = ev.read_profile(args.components)
+
+        def evaluate(handle):
+            return component_layout.place(assembly, components, handle)
+
     elif args.command == "scan":
 
         def evaluate(handle):
