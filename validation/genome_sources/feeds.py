@@ -436,7 +436,7 @@ def figshare_records(article):
     genomes, _, _, _ = figshare.classify_files(article["files"])
     for file in genomes:
         if file["download_url"] != primary["genome_url"]:
-            row = figshare.record(dict(article, files=[file]))
+            row = figshare.record(article, selected=file)
             row.update(
                 catalog_id=primary["catalog_id"] + "/" + str(file["id"]),
                 notes="Additional file in a multi-file deposit. Verify organism and haplotype. "

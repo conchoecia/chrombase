@@ -1,0 +1,136 @@
+# Resolve an animal assembly ID
+
+Start with a row of [the weekly comparison list](WEEKLY.md#read-the-comparison-links).
+Keep its `catalog_id`, chosen object URL, sample, haplotype and date together.
+Choose one candidate accession **including its version**. Repeat for other
+plausible builds, including earlier versions. A single BioProject or paper can
+describe several assemblies and unrelated references.
+
+## Decide which question the evidence answers
+
+| Observation | Interpretation |
+|---|---|
+| The source names a versioned assembly in the selected file or release manifest | Record that attribution and check its current, previous or suppressed status. |
+| A GFF build directive names an accession | It identifies the annotation's coordinate system. Check which FASTA the annotation uses. |
+| Every record name and length agrees | Both inventories agree. Base changes, masking and revised chromosome names still require checks. |
+| All complete sequence digests agree in both directions with matching copy counts | The normalized record contents agree. Check the sample, roles and chromosome assignments before combining releases. |
+| Every scaffold block occurs in the draft | The final assembly can use those draft sequences. Review omissions, split points, overlaps, orientation and new joins. Keep the scaffolded product separate. |
+| Only some records, gaps or sampled windows agree | Report covered bases and both denominators. Keep the relationship open. |
+| The source lacks a complete comparison, or the evidence conflicts | Retain the lead and the reason for review. An accession missing from a current listing can be historical. |
+
+The [NCBI assembly model](https://www.ncbi.nlm.nih.gov/datasets/docs/v2/data-processing/policies-annotation/data-model/)
+distinguishes sequence records, assembly units and molecule assignments.
+[Version history](https://www.ncbi.nlm.nih.gov/datasets/docs/v2/data-processing/policies-annotation/genome-processing/version-status/)
+matters even when every sequence is unchanged. Paired GenBank and RefSeq
+accessions can have different suffixes and different sequence inventories.
+Keep chromosome, unplaced and organelle records separate when explaining a
+difference in totals. Preserve both haplotypes.
+
+## Work locally
+
+Run these commands from the repository root in a private workspace with
+authorized local inputs. The comparison script performs no network requests,
+does not update the weekly ledger and does not change a catalog decision.
+Keep profiles, reports and comparison outputs outside version control.
+Profiles contain sequence identifiers and fingerprints. Member tables
+contain coordinates and may identify specimens.
+
+```sh
+tool=scripts/compare_assembly_contigs.py
+python3 "$tool" profile portal.fa.gz portal.tsv.gz
+python3 "$tool" profile archive.fna.gz archive.tsv.gz
+python3 "$tool" compare portal.tsv.gz archive.tsv.gz --members matches.tsv
+```
+
+The commands print JSON. New profile and member files must have unused names.
+Plain FASTA, gzip, bzip2 and xz are recognized by content. A dash in place
+of a profile input FASTA reads standard input. Check a trusted total with
+`--expected-bp` when it covers exactly the same sequences. A clean end of
+file alone cannot rule out a truncated source. Check the original file
+checksum whenever one is available.
+
+The first token of a FASTA header labels the record. Ordinals start at one
+and disambiguate repeated names. Every interval is zero-based with an
+exclusive end. Case and whitespace are ignored for SHA-256 comparisons.
+IUPAC ambiguity codes, including N, are literal. Copy counts are preserved.
+The script pairs equal forward sequences first, then reverse complements.
+Individual pairings of identical copies are arbitrary. The report flags
+ambiguous copies and never uses a header to override a sequence difference.
+
+By default a run of at least ten Ns separates two blocks. Adjust
+`--min-gap` on **both** profiles when a release documents another convention.
+N runs are an approximation of contig boundaries. Prefer the provider's
+signed placement file for actual boundaries and gap sizes. A declared DNA
+Zoo `hic_gap` component already contributes its length on every visit.
+
+For records long enough to hold three disjoint samples, the profiler also
+checks the beginning, middle and end. The default `--window` is 4,096 bases.
+Windows with more than 10% Ns are omitted. Equal samples can miss changes
+between windows. No exact block match also leaves open the possibility of
+shorter matching stretches or a shifted boundary.
+
+## Trace a different scaffold layout
+
+```sh
+python3 "$tool" trace draft.fa.gz chromosomes.fa.gz --members placements.tsv
+```
+
+The draft is held in memory. Whole draft records have priority. For a
+remaining block, the script checks both strands for exact substrings in
+longer draft records. The default minimum fragment length is 1,000 bases.
+The default search budget is 100 billion candidate bases across both strands.
+Use `--min-segment` or `--search-bp` to adjust those limits. The TSV separates
+multiple placements, skipped searches and absent fragments. A question mark
+denotes a sequence equal to its reverse complement.
+
+Check `unresolved_bp`, `repeated_source_bp` and `unused_source_bp` before
+concluding that two files use the same material. The first measures untraced
+block bases. The second detects overlapping placements on the same draft
+record. The third counts draft bases outside all assigned intervals.
+`gap_bp` measures the target's excluded N runs. Confirm joins independently
+when a source provides a layout. Unused sequence can represent alternative
+haplotypes, unplaced scaffolds, contaminants or assembly changes.
+
+## Check the archive with sequence metadata
+
+A local versioned [NCBI assembly report](https://www.ncbi.nlm.nih.gov/datasets/docs/v2/data-processing/policies-annotation/genomeftp/)
+can be used with a local [ENA Portal API](https://ena-docs.readthedocs.io/en/latest/retrieval/programmatic-access/advanced-search.html)
+`sequence` export. Request `assembly_accession`, `sequence_accession`,
+`base_count` and `sequence_md5` in TSV format. For a RefSeq comparison,
+query the paired GenBank project. An ENA search by assembly stem can return
+an incomplete or newer set. The join requires a versioned sequence accession
+and length from the requested NCBI report. RefSeq rows need an explicit
+equality relationship to the GenBank sequence to use its checksum.
+
+```sh
+python3 "$tool" archive portal.tsv.gz "$ACCESSION" assembly_report.txt \
+  --ena ena.tsv --members archive-check.tsv
+```
+
+Omit `--ena` to compare only the inventories. A missing checksum contributes
+no sequence evidence. The command compares available forward uppercase MD5
+values against single copies of local sequences. These legacy checksums are
+for interoperability. They do not authenticate a file. Confirm the assembly
+report's source and completeness independently. In particular, matching
+every *available* checksum does not imply a full match when unplaced records
+are absent from the export.
+
+## Localize a difference
+
+```sh
+python3 "$tool" diff portal.fa.gz archive.fna.gz --left-record 2 --right-record 4
+```
+
+Choose the ordinals from the profiles after verifying the proposed pairing.
+Use `--reverse` to compare against the right reverse complement. Coordinates
+on the right then refer to that oriented sequence. The output includes the
+common prefix and nonoverlapping suffix. Equal-length records also get the
+count of unequal positions and the first mismatch intervals. Choose
+`--limit` to change the default of 30 intervals. This is a coordinate check.
+An insertion can shift all subsequent bases. Use a local aligner for
+rearrangements or indels, retain the alignment parameters and merge
+overlapping intervals before reporting coverage.
+
+Finally, record the exact files, source terms, versioned reference, evidence
+scope, any unresolved assignments and the next check. Keep source corrections
+separate from a decision to add, merge or retire an assembly.

@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""Produce local sequence evidence without downloading data or changing the catalog."""
+
+import argparse
+from contextlib import nullcontext
+import csv
+import json
+import lzma
+import os
+from pathlib import Path
+import sys
+from tempfile import NamedTemporaryFile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from external_genomes import contig_evidence as ev, assembly_inventory as inv, trace_blocks  # noqa: E402
+
+
+def parser():
+    p = argparse.ArgumentParser(description=__doc__)
+    sub = p.add_subparsers(dest="command", required=True)
+    profile = sub.add_parser("profile", help="Read a local FASTA, or - for standard input")
+    profile.add_argument("fasta")
+    profile.add_argument("output", type=Path, help="New gzip TSV profile")
+    profile.add_argument(
+        "--min-gap", type=int, default=10, help="Minimum consecutive Ns separating blocks"
+    )
+    profile.add_argument("--window", type=int, default=4096, help="Bases per sample")
+    profile.add_argument("--expected-bp", type=int, help="Verify total span before publishing")
+    pair = sub.add_parser("compare", help="Compare two completed profiles")
+    pair.add_argument("left", type=Path)
+    pair.add_argument("right", type=Path)
+    pair.add_argument("--members", type=Path, help="Create a TSV with matched and unmatched intervals")
+    archive = sub.add_parser(
+        "archive", help="Compare a local profile with a versioned NCBI assembly report"
+    )
+    archive.add_argument("profile", type=Path)
+    archive.add_argument("accession")
+    archive.add_argument("report", type=Path, help="NCBI assembly_report.txt or its gzip copy")
+    archive.add_argument("--ena", type=Path, help="ENA sequence metadata in TSV or TSV.gz")
+    archive.add_argument("--members", type=Path, help="Create a TSV of archive sequence evidence")
+    trace = sub.add_parser("trace", help="Trace scaffold blocks to whole or split local draft records")
+    trace.add_argument("draft", type=Path)
+    trace.add_argument("scaffolds", type=Path)
+    trace.add_argument("--min-gap", type=int, default=10)
+    trace.add_argument("--min-segment", type=int, default=1000, help="Minimum bp for a substring search")
+    trace.add_argument(
+        "--search-bp", type=int, default=100_000_000_000, help="Budget across substring searches"
+    )
+    trace.add_argument("--members", type=Path, help="Create a TSV with draft intervals")
+    diff = sub.add_parser("diff", help="Compare a selected pair of FASTA records by ordinal")
+    for side in ("left", "right"):
+        diff.add_argument(side, type=Path, help="Local FASTA")
+        diff.add_argument(f"--{side}-record", type=int, required=True, help="One-based ordinal")
+    diff.add_argument("--reverse", action="store_true", help="Compare the right reverse complement")
+    diff.add_argument("--limit", type=int, default=30, help="Maximum mismatch intervals to print")
+    return p
+
+
+def run(args):
+    if args.command == "profile":
+        with nullcontext(sys.stdin.buffer) if args.fasta == "-" else open(args.fasta, "rb") as inp:
+            return ev.save_profile(inp, args.output, args.min_gap, args.window, args.expected_bp)
+    if args.command == "diff":
+        with args.left.open("rb") as left, args.right.open("rb") as right:
+            return ev.differences(
+                ev.select_record(left, args.left_record),
+                ev.select_record(right, args.right_record),
+                args.reverse,
+                args.limit,
+            )
+    if args.command == "trace":
+
+        def evaluate(handle):
+            with args.draft.open("rb") as src, args.scaffolds.open("rb") as dst:
+                return trace_blocks.trace(
+                    src, dst, handle, args.min_gap, args.min_segment, args.search_bp
+                )
+    elif args.command == "archive":
+        profile = ev.read_profile(args.profile)
+        gb, entries = inv.assembly_report(args.report, args.accession)
+        checksums = inv.ena_checksums(args.ena, gb, entries) if args.ena else {}
+
+        def evaluate(handle):
+            return dict(
+                accession=args.accession, **inv.compare_inventory(profile, entries, checksums, handle)
+            )
+    else:
+        left, right = ev.read_profile(args.left), ev.read_profile(args.right)
+
+        def evaluate(handle):
+            return ev.compare(left, right, handle)
+
+    if args.members is None:
+        return evaluate(None)
+    with NamedTemporaryFile(mode="w", encoding="utf-8", newline="", dir=args.members.parent) as out:
+        result = evaluate(out)
+        out.flush()
+        os.link(out.name, args.members)
+        return result
+
+
+def main():
+    p = parser()
+    try:
+        result = run(p.parse_args())
+    except (OSError, ValueError, EOFError, csv.Error, lzma.LZMAError, OverflowError) as exc:
+        p.error(str(exc))
+    print(json.dumps(result, sort_keys=True, indent=2))
+
+
+if __name__ == "__main__":
+    main()

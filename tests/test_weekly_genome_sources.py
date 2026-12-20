@@ -1035,3 +1035,22 @@ def test_ungraded_build_labels_link_without_copying_levels_across_taxa_or_versio
     )
     (empty,) = triage.review_links({"x": example}, refs, tax)
     assert empty["basis"] == "no_target" and empty["accession_url"] == ""
+
+
+def test_figshare_organism_and_annotation_are_file_specific():
+    def file(name, file_id, mb):
+        return dict(id=file_id, name=name, size=mb * 1_000_000, download_url=f"https://example.org/{file_id}")
+
+    article = dict(id=23, version=2, title="Chromosome assemblies of Example alpha and Example beta",
+                   description="A comparison to GCA_000000001.1",
+                   files=[file("Example_alpha.chr.fa.gz", 11, 90), file("Example_beta.chr.fa.gz", 12, 100),
+                          file("Example_alpha.chr.gff3", 13, 18), file("Example_beta.chr.gff3", 14, 12)])
+    rows = list(feeds.figshare_records(article))
+    assert [(r["catalog_id"], r["organism_name"], r["gff_url"]) for r in rows] == [
+        ("FIGSHARE:23.2", "Example beta", "https://example.org/14"),
+        ("FIGSHARE:23.2/11", "Example alpha", "https://example.org/13"),
+    ]
+    assert all(not r["insdc_mentions"] for r in rows)
+    for f in article["files"]:
+        f["name"] = f["name"].replace("Example_alpha", "EXA").replace("Example_beta", "EXB")
+    assert all(not r["organism_name"] for r in feeds.figshare_records(article))

@@ -104,6 +104,12 @@ archive history before concluding it was suppressed.
 Count distinct `catalog_id` values in this table. Multiple links can refer to
 one source record. These hints have no effect on the queues or decisions.
 
+For assembly IDs that remain ambiguous, [compare local sequence records and
+trace scaffold blocks](CONTIGS.md). Record a cited release, a matching
+inventory and a sequence comparison as separate kinds of evidence. A mixed
+deposit can contain several species. Check each selected filename and
+annotation before using a deposit-wide accession.
+
 ### How to count
 
 An external catalog ID is a **source record**. Two records may be different

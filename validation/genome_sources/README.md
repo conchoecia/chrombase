@@ -9,6 +9,7 @@ start with the [file table](assembly_files.tsv) and [portal records](portal_reco
 - [SIMRbase project pages and filenames](#simrbase-project-pages-and-filenames)
 - [JGI projects and file availability](#joint-genome-institute)
 - [Check the four assembly tables against a local NCBI listing](#discovery-and-local-comparison)
+- [Compare local contigs, trace scaffolds and verify versioned archive records](CONTIGS.md)
 
 The counts below refer to listings. A species can have multiple assemblies,
 populations, haplotypes, release versions or copies in different archives.
