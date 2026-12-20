@@ -14,7 +14,8 @@ RAW = catalog.COLUMNS + EXTRA
 PROVENANCE = "site_id channel first_seen last_seen missing_since".split()
 RESULT = (
     "catalog_id source organism_name species_id level queue reason next_check comparison_accessions "
-    "ncbi_example ncbi_groups landing_url genome_url terms policy_url review_key disposition newer_catalog_ids"
+    "ncbi_example ncbi_groups landing_url genome_url terms policy_url review_key disposition newer_catalog_ids "
+    "shared_file_ids shared_file_fields shared_file_conflicts"
 ).split()
 DECISIONS = "catalog_id review_key decision accession evidence_url".split()
 ALIASES = {
@@ -211,6 +212,33 @@ def newer_releases(rows):
     }
 
 
+def shared_files(present):
+    """Check a shared object against taxa, samples and haplotype labels, including bundles."""
+    by_file = defaultdict(list)
+    for row in present:
+        for field, width in (("genome_url", 0), ("genome_md5", 32), ("genome_sha256", 64)):
+            value = row.get(field, "").strip()
+            if width:
+                value = value.lower()
+                if len(value) != width or not re.fullmatch(r"[0-9a-f]+", value):
+                    continue
+            elif not value:
+                continue
+            by_file[field, value].append(row)
+    conflicts = defaultdict(list)
+    for (field, _), members in by_file.items():
+        if len(members) < 2:
+            continue
+        for row in members:
+            for peer in members:
+                if peer is row:
+                    continue
+                for k in ("species_id", "ncbi_taxid", "biosample", "specimen", "haplotype"):
+                    if row.get(k) and peer.get(k) and row[k] != peer[k]:
+                        conflicts[row["catalog_id"]].append((field, peer["catalog_id"], k, peer[k]))
+    return {k: sorted(v) for k, v in conflicts.items()}
+
+
 def screen(inventory, listing, tax, sites, chrom, lengths, decisions, cohort=None, indexes=None):
     """Preserve normal dedup fields verbatim. The separate queue is for human review only."""
     holds = {
@@ -237,6 +265,9 @@ def screen(inventory, listing, tax, sites, chrom, lengths, decisions, cohort=Non
     for subset in (present, missing):
         if subset:
             dedup.check(subset, list(active.values()), tax, chrom, lengths)
+    for row in rows:
+        row["species_id"] = str(tax.species_of(int(row["ncbi_taxid"]))) if row["ncbi_taxid"] else ""
+    conflicts = shared_files(present)
     older = newer_releases(rows)
     for original in sorted(holds):
         for release in older.get(original, ()):
@@ -246,8 +277,16 @@ def screen(inventory, listing, tax, sites, chrom, lengths, decisions, cohort=Non
         key = row["catalog_id"]
         site = sites[row["site_id"]]
         row["newer_catalog_ids"] = joined(older.get(key, ()))
-        sp = str(tax.species_of(int(row["ncbi_taxid"]))) if row["ncbi_taxid"] else ""
-        row.update(species_id=sp, terms=site["terms"], policy_url=site["policy_url"], disposition="")
+        sp = row["species_id"]
+        peers = conflicts.get(key, [])
+        row.update(
+            terms=site["terms"],
+            policy_url=site["policy_url"],
+            disposition="",
+            shared_file_ids=joined(p[1] for p in peers),
+            shared_file_fields=joined(p[0] for p in peers),
+            shared_file_conflicts=joined(p[2] for p in peers),
+        )
         row["queue"], row["reason"], row["next_check"] = decide(
             row, active, groups, taxa, by_taxon, by_span, older
         )
@@ -259,10 +298,17 @@ def screen(inventory, listing, tax, sites, chrom, lengths, decisions, cohort=Non
                 reason=conflict,
                 next_check="Compare the file, checksum and access with the current deposit",
             )
+        if peers and row["queue"] == "candidate":
+            row.update(
+                queue="unresolved",
+                reason="shared_file_conflict",
+                next_check="Check the species, sample, haplotype and any member within a shared file",
+            )
         if key in holds and row["queue"] == "candidate":
             row.update(queue="unresolved", reason="prior_review_hold", next_check=holds[key])
         row["review_key"] = feeds.digest(
             [
+                *peers,
                 holds.get(key, ""),
                 row["newer_catalog_ids"],
                 deposit.get("revision"),

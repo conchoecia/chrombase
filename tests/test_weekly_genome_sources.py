@@ -1054,3 +1054,271 @@ def test_figshare_organism_and_annotation_are_file_specific():
     for f in article["files"]:
         f["name"] = f["name"].replace("Example_alpha", "EXA").replace("Example_beta", "EXB")
     assert all(not r["organism_name"] for r in feeds.figshare_records(article))
+
+
+def comparison(source, reference, accession=ACC, role="release", finding="metadata", counts=()):
+    rel = weekly.relationships
+    row = dict.fromkeys(rel.FIELDS, "")
+    row.update(
+        catalog_id=source["catalog_id"],
+        review_key=source["review_key"],
+        accession=accession,
+        archive_key=rel.archive_key(accession, reference) if accession else "",
+        role=role,
+        finding=finding,
+        evidence_url="https://example.org/report",
+        evidence_sha256="d" * 64,
+        check_performed="Compare the source and the archive",
+        result="See the fixture",
+        outstanding="Review scope",
+    )
+    row.update(zip(rel.COUNTS, map(str, counts)))
+    return row
+
+
+def test_comparisons_recheck_both_sides_and_leave_intake_unchanged(tmp_path, taxdump, monkeypatch):
+    rel = weekly.relationships
+    ref, sample, checks = (tmp_path / f"{p}.tsv" for p in ["reference", "catalog", "evidence"])
+    refs = listing()
+    weekly.write(ref, feeds.REPORT_FIELDS, refs.values())
+    catalog.write([external(), external("2", "Example second")], sample)
+    args = config(
+        tmp_path,
+        taxdump,
+        monkeypatch,
+        "--ncbi-listing",
+        str(ref),
+        "--catalog",
+        "local=" + str(sample),
+    )
+    current = tmp_path / "current"
+    assert weekly.refresh(args, DAY) == 0
+    source = saved(current / "screen.tsv")
+    prior = {n: (current / f"{n}.tsv").read_bytes() for n in ("candidates", "decisions", "distinct")}
+    key, alt = "Dryad:1", "Dryad:2"
+    full = comparison(source[key], refs, finding="same_records", counts=(2, 90, 2, 90, 2, 90))
+    full["hold"] = "check_names"
+    assert saved(current / "archive_keys.tsv", "accession")[ACC]["archive_key"] == full["archive_key"]
+    draft = comparison(source[alt], refs, role="draft", finding="inventory")
+    replacement = comparison(source[alt], refs, PAIR, role="replacement", finding="file_digest")
+    args.comparisons = checks
+    weekly.write(checks, rel.FIELDS, [draft, full, replacement])
+    assert weekly.refresh(args, DAY + timedelta(minutes=1)) == 0
+    assert all((current / f"{n}.tsv").read_bytes() == b for n, b in prior.items())
+    work = saved(current / "relationship_work.tsv")
+    assert work[key]["proposal"] == work[key]["complete_records"] == ACC
+    assert work[key]["next_action"] == "review_hold" and work[key]["flags"] == "check_names"
+    assert work[alt]["draft"] == ACC and work[alt]["replacement"] == PAIR
+    assert not work[alt]["proposal"] and work[alt]["next_action"] == "check_object"
+    assert set(saved(current / "relationship_changes.tsv")) == {key, alt}
+    # Retain omitted evidence and re-evaluate even a different-species target.
+    args.comparisons = None
+    refs[ACC]["Assembly Name"] = "corrected"
+    weekly.write(ref, feeds.REPORT_FIELDS, refs.values())
+    assert weekly.refresh(args, DAY + timedelta(minutes=2)) == 0
+    changed = saved(current / "relationship_work.tsv")
+    assert not changed[key]["proposal"] and not changed[key]["complete_records"]
+    assert not changed[alt]["draft"] and changed[alt]["next_action"] == "recheck_evidence"
+    assert "archive_changed" in changed[alt]["flags"]
+    assert len(list(weekly.table(current / "relationships.tsv"))) == 3
+    catalog.write([external(license="new terms")], sample)
+    assert weekly.refresh(args, DAY + timedelta(minutes=3)) == 0
+    work = saved(current / "relationship_work.tsv")
+    assert "source_review_changed" in work[key]["flags"]
+    assert work[alt]["next_action"] == "refresh_source"
+    version = current.resolve()
+    args.comparisons = checks
+    weekly.write(checks, rel.FIELDS, [full, full])
+    with pytest.raises(ValueError, match="repeated assembly comparison"):
+        weekly.refresh(args, DAY + timedelta(minutes=4))
+    assert version == current.resolve()
+    weekly.write(checks, rel.FIELDS, [])
+    assert weekly.refresh(args, DAY + timedelta(minutes=5)) == 0
+    assert not list(weekly.table(current / "relationships.tsv"))
+
+
+@pytest.mark.parametrize(
+    "role,finding,counts,valid",
+    [
+        ("release", "same_records", (2, 30, 2, 30, 1, 20), False),
+        ("release", "same_records", (2, 30, 2, 29, 2, 30), False),
+        ("release", "oriented_records", (3, 90, 3, 90, 3, 90), True),
+        ("release", "nuclear_only", (2, 20, 3, 30, 2, 20), True),
+        ("release", "nuclear_only", (2, 20, 2, 20, 2, 20), False),
+        ("related", "partial", (2, 20, 3, 30, 2, 20), True),
+        ("related", "partial", (2, 20, 3, 20, 2, 20), False),
+        ("release", "partial", (2, 20, 3, 30, 2, 20), False),
+        ("release", "same_blocks", (2, 20, 2, 20, 2, 20), False),
+        ("related", "same_blocks", (2, 20, 2, 20, 2, 20), True),
+        ("release", "inventory", (1, 20, 1, 20, 1, 20), False),
+        ("source", "unresolved", (), False),
+        ("release", "unresolved", (), False),
+    ],
+)
+def test_relationship_claims_and_denominators(role, finding, counts, valid):
+    rel = weekly.relationships
+    row = comparison(dict(catalog_id="a", review_key="f" * 64), listing(), ACC, role, finding, counts)
+    if valid:
+        assert rel.evidence([row], {"a"}) == [row]
+    else:
+        with pytest.raises(ValueError):
+            rel.evidence([row], {"a"})
+
+
+def test_missing_new_partner_and_multiple_versions_stay_separate():
+    rel = weekly.relationships
+    refs = listing()
+    source = dict(catalog_id="a", organism_name="Test", review_key="a" * 64, queue="unresolved")
+    source_only = comparison(source, refs, "", "source", "unresolved")
+    calls = {}
+
+    def export(*claims):
+        def save(name, fields, rows):
+            calls[name] = list(rows)
+
+        rel.export(save, {"a": source}, refs, rel.evidence(claims, {"a"}), None)
+        return calls["relationship_work"][0]
+
+    assert export(source_only)["next_action"] == "seek_release"
+    r1, r2 = comparison(source, refs), comparison(source, refs, PAIR)
+    assert export(r1, r2)["next_action"] == "compare_versions"
+    assert export(r2, r1)["proposal"] == f"{ACC};{PAIR}"
+    remote = "GCA_123456789.2"
+    other = comparison(source, refs, remote, "alternative")
+    assert "outside_listing" in export(other)["flags"]
+    refs[remote] = feeds.report(report(remote))
+    assert export(other)["next_action"] == "recheck_evidence"
+    refs[PAIR]["Assembly Status"] = "suppressed"
+    assert export(r1)["next_action"] == "recheck_evidence"
+    for bad in (
+        dict(accession=ACC.split(".")[0]),
+        dict(review_key=""),
+        dict(evidence_sha256=""),
+        dict(check_performed="  "),
+        dict(result=""),
+        dict(outstanding=""),
+        dict(evidence_url="file:///secret"),
+    ):
+        with pytest.raises(ValueError):
+            export(dict(r1, **bad))
+
+
+def test_shared_file_conflicts_across_species_and_corrected_selection(taxdump):
+    sites, _ = source_guide.tables()
+    tax = taxonomy.Taxonomy(taxdump)
+    shared = "https://example.org/combined.zip"
+    entries = [
+        external(genome_url=shared, genome_md5="b" * 32),
+        external("2", "Example second", genome_url=shared),
+        external("3", "Example second", genome_md5="B" * 32),
+        external("4", "Example second", genome_md5="missing"),
+        external("5", genome_md5="missing"),
+    ]
+    inventory = {}
+    weekly.apply_rows(inventory, entries, sites, "file/demo", DAY.date())
+    checked = triage.screen(inventory, listing(), tax, sites, {}, {}, {})
+    assert checked["Dryad:1"]["shared_file_fields"] == "genome_md5;genome_url"
+    assert checked["Dryad:1"]["shared_file_ids"] == "Dryad:2;Dryad:3"
+    for key in ("Dryad:2", "Dryad:3"):
+        assert checked[key]["queue"] == "unresolved"
+        assert checked[key]["reason"] == "shared_file_conflict"
+    assert checked["Dryad:4"]["queue"] == "candidate"
+    assert not checked["Dryad:5"]["shared_file_ids"]
+    inventory["Dryad:1"]["missing_since"] = "2026-01-02"
+    updated = triage.screen(inventory, listing(), tax, sites, {}, {}, {})
+    assert updated["Dryad:2"]["queue"] == "candidate"
+    assert updated["Dryad:2"]["review_key"] != checked["Dryad:2"]["review_key"]
+    assert not updated["Dryad:1"]["shared_file_ids"]
+
+
+def test_shared_file_with_different_sample_and_haplotype():
+    row = {
+        "catalog_id": "one",
+        "genome_url": "https://example.org/one",
+        "species_id": "42",
+    }
+    first = dict(row, haplotype="maternal", biosample="SAMN1")
+    second = dict(row, catalog_id="two", haplotype="paternal", biosample="SAMN2")
+    peers = triage.shared_files([first, second, dict(row, catalog_id="unknown")])
+    assert set(peers) == {"one", "two"}
+    assert {x[2] for x in peers["one"]} == {"haplotype", "biosample"}
+    assert not triage.shared_files([row, dict(row, catalog_id="alternate")])
+
+
+def test_audit_records_every_hit_and_lower_level_clue(taxdump):
+    sites, _ = source_guide.tables()
+    refs = listing()
+    lower = "GCA_123456777.1"
+    refs[lower] = dict(refs[ACC], **{feeds.ACC_KEY: lower, feeds.LEVEL: "Scaffold", feeds.PAIR: ""})
+    inventory = {}
+    weekly.apply_rows(
+        inventory,
+        [
+            external(insdc_mentions=ACC, biosample="SAMN123", bioproject="PRJNA1234"),
+            external("2", total_length="30000100"),
+            external("3", chromosome_count="2"),
+            external("4", derived_from=lower),
+        ],
+        sites,
+        "file/demo",
+        DAY.date(),
+    )
+    chrom, lengths = {ACC: [10000, 9000]}, {"Dryad:3": [10001, 9000, 400]}
+    checked = triage.screen(inventory, refs, taxonomy.Taxonomy(taxdump), sites, chrom, lengths, {})
+    audit = list(weekly.match_checks.screen(checked, refs, chrom, lengths))
+    observed = {(r["catalog_id"], r["target"], r["check_performed"]) for r in audit}
+    assert ("Dryad:1", ACC, "named_release") in observed
+    assert ("Dryad:1", lower, "identifier") in observed
+    assert ("Dryad:2", ACC, "total_length") in observed
+    assert ("Dryad:3", ACC, "chromosome_lengths") in observed
+    assert ("Dryad:4", lower, "draft") in observed
+    assert all(r["source_value"] and r["target_value"] and r["criterion"] for r in audit)
+    assert all(
+        (k, a) in {(r["catalog_id"], r["target"]) for r in audit}
+        for k, row in checked.items()
+        for a in row["matched_ncbi"].split(";")
+        if a
+    )
+
+
+def test_watch_group_requires_agreement_across_all_members():
+    watch = [dict(group="one", catalog_ids="a;b", hold="", missing_ids="")]
+    row = dict(
+        checks="1",
+        proposal=ACC,
+        flags="",
+        complete_records="",
+        next_action="verify_release",
+    )
+
+    def status(**changes):
+        return next(weekly.relationships.groups(watch, {"a": row, "b": dict(row, **changes)}))
+
+    assert status()["status"] == "proposed"
+    assert status(flags="verify_sample")["status"] == "held"
+    assert status(proposal=PAIR)["status"] == "compare_members"
+    assert status(next_action="recheck_evidence")["proposal"] == ""
+    assert status(proposal="", checks="0")["untested_members"] == "b"
+    assert not status(proposal="")["proposal"]
+
+
+def test_comparison_flags_remain_individual_and_deduplicated():
+    key = "Dryad:1"
+    source = dict(catalog_id=key, organism_name="Example", review_key="e" * 64, queue="unresolved")
+    checked = {key: source}
+    shared = dict(
+        catalog_id=key,
+        hold="check_version;check_scope",
+        reason="",
+        state="unchanged",
+        archive_status="current",
+        role="alternative",
+        finding="inventory",
+    )
+    checks = [
+        dict(shared, accession=ACC),
+        dict(shared, accession=PAIR, hold="check_scope;check_names"),
+    ]
+    item = next(weekly.relationships.work(checked, checks))
+    assert item["flags"] == "check_names;check_scope;check_version"
+    assert item["next_action"] == "review_hold"

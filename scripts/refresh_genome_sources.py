@@ -22,7 +22,7 @@ SURVEY = ROOT / "validation" / "genome_sources"
 sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
 
 from external_genomes import catalog, dedup, taxonomy  # noqa: E402
-from validation.genome_sources import deposits, feeds, source_guide, triage  # noqa: E402
+from validation.genome_sources import deposits, feeds, match_checks, relationships, source_guide, triage  # noqa: E402
 
 INTERVAL = timedelta(days=7)
 SEEDS = ("portal_records", "assembly_files", "coraldb", "oceanomics")
@@ -103,7 +103,14 @@ def inputs(args):
         path = args.taxdump / name
         if path.is_file() or name != "merged.dmp":
             paths[name] = path
-    for key in ("ncbi_listing", "chromosome_map", "watchlist", "decisions", "site_checks"):
+    for key in (
+        "ncbi_listing",
+        "chromosome_map",
+        "watchlist",
+        "decisions",
+        "site_checks",
+        "comparisons",
+    ):
         if getattr(args, key):
             paths[key] = getattr(args, key)
     for n, file in enumerate(args.lengths):
@@ -188,6 +195,10 @@ def local_data(paths, hashes, sites, stash, inventory, today):
                 raise ValueError("Invalid site check")
             if key not in reviews or entry["checked_on"] >= reviews[key]["checked_on"]:
                 reviews[key] = {k: entry[k] for k in fields}
+    if "comparisons" in paths:
+        stash["comparisons"] = relationships.evidence(
+            table(paths["comparisons"], relationships.FIELDS), inventory
+        )
     if "decisions" in paths:
         reviews = unique(table(paths["decisions"], triage.DECISIONS), "catalog_id")
         for key, row in reviews.items():
@@ -407,6 +418,9 @@ def outputs(
     prior_ncbi,
     prior_watch,
     tax,
+    prior_work=None,
+    chrom=None,
+    lengths=None,
 ):
     """All review exports describe the same immutable snapshot."""
 
@@ -488,12 +502,18 @@ def outputs(
         )
     )
     save("screen", columns, checked.values())
+    save("match_checks", match_checks.FIELDS, match_checks.screen(checked, reference, chrom, lengths))
+    conflicts = [r for r in checked.values() if r["shared_file_ids"]]
+    save("shared_files", columns, conflicts)
     changes = list(triage.changes(previous, checked))
     save("changes", CHANGE_FIELDS, changes)
     save("unresolved", columns, (v for v in checked.values() if v["queue"] == "unresolved"))
     save("review_links", triage.REVIEW_LINKS, triage.review_links(checked, reference, tax))
     save("decisions", triage.DECISIONS, stash.get("decisions", {}).values())
     cohort = list(triage.watch(stash.get("cohort", {}), checked, reference))
+    comparison_counts = relationships.export(
+        save, checked, reference, stash.get("comparisons", []), prior_work, cohort
+    )
     save("watch", triage.TRACKING, cohort)
     watch_delta = [
         dict(r, previous_status=prior_watch.get(r["group"], {}).get("status", ""))
@@ -513,11 +533,13 @@ def outputs(
     catalog.write(distinct, dest / "distinct.tsv")
     active, groups = triage.current_groups(reference)
     counts = dict(
+        **comparison_counts,
         ncbi_changes=len(reference_delta),
         watch_changes=len(watch_delta),
         current_accessions=len(active),
         reciprocal_pair_groups=len(set(groups.values())),
         external_records=len(checked),
+        shared_file_records=len(conflicts),
         candidates=len(candidates),
         distinct=len(distinct),
         pending=len(pending),
@@ -539,6 +561,13 @@ def outputs(
         f"The external inventory has {len(checked):,} catalog IDs. {len(changes):,} entered or changed "
         f"since the last snapshot. {len(candidates):,} are candidates for review after refresh holds.",
         "These are source records. Multiple releases and copies can refer to the same genome.",
+        "",
+        f"Of {counts['comparisons']:,} comparison records, {counts['stale_comparisons']:,} need "
+        f"a recheck. {counts['proposed_sources']:,} source IDs have a proposed release. "
+        "See relationship_work.tsv for holds and next steps. Proposals do not change intake.",
+        "",
+        f"{len(conflicts):,} records share a file URL or checksum across taxa, samples or haplotypes. "
+        "Check shared_files.tsv for possible file mix-ups or shared bundles.",
         "",
         "## External records",
         "",
@@ -635,6 +664,8 @@ def refresh(args, now, client=None):
             for m in (
                 feeds,
                 deposits,
+                relationships,
+                match_checks,
                 triage,
                 taxonomy,
                 dedup,
@@ -737,6 +768,11 @@ def refresh(args, now, client=None):
         previous("ncbi", feeds.ACC_KEY),
         previous("watch", "group"),
         tax,
+        previous("relationship_work", "catalog_id")
+        if "relationship_work.tsv" in old.get("files", {})
+        else None,
+        chrom,
+        lengths,
     )
     if "ncbi" in tasks and retry_reference.exists():
         retry_reference.unlink()
@@ -764,6 +800,9 @@ def parser():
     p.add_argument("--taxdump", type=Path, help="directory containing NCBI nodes.dmp and names.dmp")
     p.add_argument("--ncbi-listing", type=Path, help="use a local NCBI TSV instead of querying NCBI")
     p.add_argument("--chromosome-map", type=Path)
+    p.add_argument(
+        "--comparisons", type=Path, help="replace local comparison evidence with this TSV"
+    )
     p.add_argument(
         "--lengths", type=Path, action="append", default=[], help="external length TSV, repeatable"
     )

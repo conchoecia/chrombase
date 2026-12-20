@@ -13,7 +13,7 @@ from tempfile import NamedTemporaryFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from external_genomes import contig_evidence as ev, assembly_inventory as inv, trace_blocks  # noqa: E402
-from external_genomes import file_manifest, registry_evidence  # noqa: E402
+from external_genomes import file_manifest, gap_evidence, registry_evidence  # noqa: E402
 
 
 def parser():
@@ -31,6 +31,13 @@ def parser():
     pair.add_argument("left", type=Path)
     pair.add_argument("right", type=Path)
     pair.add_argument("--members", type=Path, help="Create a TSV with matched and unmatched intervals")
+    gaps = sub.add_parser("gaps", help="Compare gap locations with NCBI coordinate metadata")
+    gaps.add_argument("profile", type=Path)
+    gaps.add_argument("accession")
+    gaps.add_argument("report", type=Path)
+    gaps.add_argument("gap_table", type=Path)
+    gaps.add_argument("--scope", choices=inv.SCOPES, default="all")
+    gaps.add_argument("--members", type=Path, help="Write record layout correspondences")
     archive = sub.add_parser(
         "archive", help="Compare a local profile with a versioned NCBI assembly report"
     )
@@ -135,6 +142,14 @@ def run(args):
             return dict(
                 accession=args.accession, **inv.compare_index(rows, entries, args.scope, handle)
             )
+
+    elif args.command == "gaps":
+        profile = ev.read_profile(args.profile)
+        _, entries = inv.assembly_report(args.report, args.accession)
+
+        def evaluate(handle):
+            summary = gap_evidence.compare(profile, entries, args.gap_table, args.scope, handle)
+            return dict(accession=args.accession, **summary)
 
     elif args.command == "archive":
         profile = ev.read_profile(args.profile)

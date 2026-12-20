@@ -79,6 +79,30 @@ text. Store local annotations separately from the immutable snapshots.
 | What happened to previously grouped cases? | `watch.tsv` preserves the review groups. `watch_changes.tsv` lists changes after the initial baseline. `decisions.tsv` holds the local review decisions. |
 | What were the inputs? | `inventory.tsv` and `ncbi.tsv` retain the metadata. `manifest.json` has input and output SHA-256 hashes, the preceding snapshot, reader receipts and counts. `state.json` holds the indexes and search history. |
 
+### Check the evidence behind each match
+
+Start with `match_checks.tsv`. Each row identifies the catalog record, target
+and test performed, both observed values, the criterion and the outcome.
+A match can have several rows. These cover shared identifiers, declarations,
+draft inputs, matching chromosome lengths, similar total spans and files
+shared across sources. A citation can name an absent or historical version.
+Follow the exact accession suffix through `ncbi.tsv` or `archive_keys.tsv`.
+A BioProject hit can point to several samples. Keep each hit separately.
+
+Check `shared_files.tsv` when the selected URL or file checksum appears
+under conflicting taxa, samples, specimens or haplotypes. Inspect the
+indicated fields and the linked catalog IDs. A pooled archive can contain
+several species, each with its own member and annotation. The screen
+moves affected candidates to the unresolved queue and reopens their
+previous evidence when another selection changes. The duplicate rules
+themselves are unchanged.
+
+Use the [comparison ledger](RELATIONSHIPS.md) to add full-record checks,
+component and gap comparisons, published checksums, or reviews of the
+selected file. `relationship_groups.tsv` summarizes the original watchlist.
+`relationship_work.tsv` keeps every catalog ID, including sources without
+a known archive version. Neither table authorizes a download or an import.
+
 ### Read the comparison links
 
 Filter `review_links.tsv` by `site_id` (for example, `echinobase` or `simr`)

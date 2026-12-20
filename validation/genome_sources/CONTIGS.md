@@ -144,6 +144,32 @@ Check previous versions and alternative haplotypes before choosing an ID.
 If a matching length inventory points to another taxon, hold the species
 assignment for independent sample and sequence evidence.
 
+## Compare a local profile with NCBI gap coordinates
+
+For the exact assembly version, use the matching `*_assembly_report.txt`
+and `*_genomic_gaps.txt.gz`. Check the filenames and published file digests
+before comparing them. A missing table means the positions are unknown.
+
+```sh
+python3 "$tool" gaps source.tsv.gz "$ACCESSION" assembly_report.txt \
+  genomic_gaps.txt.gz --scope all --members gap_pairs.tsv
+```
+
+The command checks the versioned sequence IDs and interval lengths, converts
+one-based inclusive intervals to zero-based half-open coordinates, combines
+adjacent gaps and applies the profile's minimum run length. It compares
+record spans and gap positions in the forward direction. File order and
+sequence names can change. Repeated layouts consume one copy per match.
+The member file shows unmatched and ambiguous records. A secondary count
+removes terminal gap runs from the source only. Another check compares
+the ordered block lengths within each record, ignoring the gap sizes.
+
+Retain the scope, excluded records, gap counts and denominators. A gap-free
+record contributes only its length. Two equal layouts can have different
+bases. Run `compare` on both profiles or check published record digests to
+test the sequence claim. Keep results in the private
+[comparison ledger](RELATIONSHIPS.md).
+
 ## Check the exact size of a plain FASTA
 
 For a deposit that lists the exact byte count of a single uncompressed

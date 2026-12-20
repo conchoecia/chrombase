@@ -293,3 +293,79 @@ def test_trace_multiple_hits_and_limits():
     assert result["unresolved_bp"] == 10 and result["matched_bp"] == 3
     capped = trace(f(draft), f(seq), min_segment=3, min_gap=2, search_bp=8)
     assert capped["blocks"]["search_limit"] == 2
+
+
+def test_gap_tables_count_copies_join_adjacent_runs_and_include_ends(tmp_path):
+    from external_genomes import assembly_inventory as inv, gap_evidence as ge
+
+    a = profile(tmp_path, b">one\nNNNAAANNN\n>two\nAAANNNCCC\n>two\nAAANNNCCC\n")
+    rows = [
+        inv.Sequence("a", "scaffold", "na", "A.1", 9, "A.1"),
+        inv.Sequence("b", "scaffold", "na", "B.1", 9, "B.1"),
+        inv.Sequence("c", "scaffold", "na", "C.1", 9, "C.1"),
+        inv.Sequence("d", "scaffold", "Mitochondrion", "D.1", 5, "D.1"),
+    ]
+    table = tmp_path / "gaps.gz"
+    body = [
+        "C.1\t7\t9\t3\tunknown\tna",
+        "C.1\t1\t2\t2\tunknown\tna",
+        "C.1\t3\t3\t1\tunknown\tna",
+        "B.1\t4\t6\t3\tunknown\tna",
+        "A.1\t4\t6\t3\twithin_scaffold\tpaired-ends",
+        "D.1\t1\t2\t2\tunknown\tna",
+    ]
+    write = "\t".join(ge.HEADER) + "\n"
+    table.write_bytes(gzip.compress((write + "\n".join(body) + "\n").encode()))
+    members = io.StringIO()
+    result = ge.compare(a, rows, table, "nuclear", members)
+    assert result["all_layouts_agree"]
+    assert result["gaps_on_matching_records"] == result["archive_gap_runs"] == 4
+    assert result["ambiguous_archive_copies"] == 2
+    assert result["shared_block_lengths"] == 5 and result["shared_block_bp"] == 15
+    assert result["archive_excluded"] == 1
+    lines = list(csv.DictReader(io.StringIO(members.getvalue()), delimiter="\t"))
+    assert [r["archive"] for r in lines] == ["C.1", "A.1", "B.1"]
+    assert not ge.compare(a, rows, table)["all_layouts_agree"]
+    b = profile(tmp_path, b">one\nNNNCCCNNN\n>two\nCCCNNNTTT\n>two\nCNNNTTTTT\n", "right")
+    partial = ge.compare(b, rows, table, "nuclear")
+    assert partial["records_same_layout"] == 2 and not partial["all_layouts_agree"]
+    assert not ev.compare(a, b)["records"]["complete"]
+
+
+@pytest.mark.parametrize(
+    "gaps",
+    [
+        "",
+        "A.2\t3\t5\t3\tgap\tna\n",
+        "A.1\t0\t5\t6\tgap\tna\n",
+        "A.1\t3\t10\t8\tgap\tna\n",
+        "A.1\t3\t5\t2\tgap\tna\n",
+        "A.1\t3\t5\t3\tgap\tna\nA.1\t5\t6\t2\tgap\tna\n",
+        "A.1\t3\t5\t3\tgap\tna",
+    ],
+)
+def test_gap_table_refuses_wrong_versions_overlaps_and_short_reads(tmp_path, gaps):
+    from external_genomes import assembly_inventory as inv, gap_evidence as ge
+
+    a = profile(tmp_path, b">one\nAANNNCC\n")
+    records = [inv.Sequence("a", "scaffold", "na", "A.1", 7, "A.1")]
+    gap_file = tmp_path / "gaps"
+    gap_file.write_text("\t".join(ge.HEADER) + "\n" + gaps)
+    with pytest.raises(ValueError):
+        ge.compare(a, records, gap_file)
+
+
+def test_terminal_padding_and_altered_interior_gaps_are_separate(tmp_path):
+    from external_genomes import assembly_inventory as inv, gap_evidence as ge
+
+    a = profile(tmp_path, b">pad\nNNNAAANNNCCCNNN\n>inside\nAAANNNNCCC\n")
+    records = [inv.Sequence(x, "scaffold", "na", f"{x}.1", 9, f"{x}.1") for x in "AB"]
+    gap_file = tmp_path / "gaps"
+    gap_file.write_text(
+        "\t".join(ge.HEADER) + "\n" + "".join(f"{x}.1\t4\t6\t3\tgap\tna\n" for x in "AB")
+    )
+    result = ge.compare(a, records, gap_file)
+    assert result["records_same_layout"] == 0 and not result["all_layouts_agree"]
+    assert result["terminal_gap_bp"] == 6
+    assert result["records_matching_after_terminal_trim"] == 1
+    assert result["ordered_block_length_matches"] == 2
