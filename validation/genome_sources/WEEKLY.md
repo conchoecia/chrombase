@@ -140,7 +140,7 @@ sequence validation merely because its metadata was listed.
 
 ## What the readers check
 
-The initial configuration has 53 live checks for the 226 registered routes.
+The initial configuration has 53 live checks for the 227 registered routes.
 These cover one NCBI reference, five catalog searches, two object or folder
 listings with detail readers, one Figshare search, two discovery services,
 seven sets of deposit manifests, three public indexes and 32 link checks.

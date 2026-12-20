@@ -13,6 +13,7 @@ from tempfile import NamedTemporaryFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from external_genomes import contig_evidence as ev, assembly_inventory as inv, trace_blocks  # noqa: E402
+from external_genomes import registry_evidence  # noqa: E402
 
 
 def parser():
@@ -38,6 +39,13 @@ def parser():
     archive.add_argument("report", type=Path, help="NCBI assembly_report.txt or its gzip copy")
     archive.add_argument("--ena", type=Path, help="ENA sequence metadata in TSV or TSV.gz")
     archive.add_argument("--members", type=Path, help="Create a TSV of archive sequence evidence")
+    registry = sub.add_parser("refgenie", help="Compare a local FASTA with Refgenie v4 metadata")
+    registry.add_argument("fasta", type=Path)
+    registry.add_argument("accession")
+    registry.add_argument("report", type=Path, help="Versioned NCBI assembly report")
+    registry.add_argument("digest", help="Collection identifier from the genome lookup")
+    registry.add_argument("metadata", type=Path, help="Local v4 sequences metadata JSON or JSON.gz")
+    registry.add_argument("--members", type=Path, help="Create a TSV of record matches")
     trace = sub.add_parser("trace", help="Trace scaffold blocks to whole or split local draft records")
     trace.add_argument("draft", type=Path)
     trace.add_argument("scaffolds", type=Path)
@@ -74,6 +82,13 @@ def run(args):
             with args.draft.open("rb") as src, args.scaffolds.open("rb") as dst:
                 return trace_blocks.trace(
                     src, dst, handle, args.min_gap, args.min_segment, args.search_bp
+                )
+    elif args.command == "refgenie":
+
+        def evaluate(handle):
+            with args.fasta.open("rb") as fasta:
+                return registry_evidence.compare(
+                    fasta, args.accession, args.report, args.metadata, args.digest, handle
                 )
     elif args.command == "archive":
         profile = ev.read_profile(args.profile)

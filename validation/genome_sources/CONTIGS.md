@@ -115,6 +115,41 @@ report's source and completeness independently. In particular, matching
 every *available* checksum does not imply a full match when unplaced records
 are absent from the export.
 
+## Check published Refgenie digests
+
+When a local FASTA is available, [Refgenie](https://refgenie.org/) can supply
+an independent reference inventory. Look up the complete assembly version
+in the [v4 catalog](https://api.refgenie.org/v4/genomes?q=GCA_963993115.1).
+Save the matching catalog entry with its retrieval date. Confirm the returned
+`assembly_accession` and copy its `digest` field. A search can return several
+assemblies or differently named collections.
+
+The [v4 sequences metadata](https://api.refgenie.org/v4/genomes/CQQkP95Us8rsWZPDcQWblLIz8tO9xYxg/sequences)
+for that example is a JSON inventory of names, lengths and checksums. Save
+the response locally as `metadata.json`. Use the corresponding versioned
+NCBI assembly report for the same accession.
+
+```sh
+python3 "$tool" refgenie portal.fa.gz GCA_963993115.1 assembly_report.txt \
+  CQQkP95Us8rsWZPDcQWblLIz8tO9xYxg metadata.json --members records.tsv
+```
+
+The command checks the collection identifier and totals supplied in the
+metadata. It trusts the saved registry response and does not independently
+reconstruct the collection identifier. Only exact sequence accession versions
+with matching lengths are eligible. Aliases and unversioned names are ignored.
+Each local record is compared forward, in uppercase, using the
+[sha512t24u sequence digest](https://docs.refgenie.org/refget/digests-explained/).
+When present, the registry MD5 must agree too. An MD5 alone cannot fill a
+missing sha512t24u. Each copy is consumed once. Assignments between identical
+copies are arbitrary.
+
+Check the number of matched records against **both** the local and archive
+totals. Inspect `missing_digest` and `unmatched` rows separately. A full match
+is scoped to the requested GenBank or RefSeq report. Inspect its paired
+report for additional molecules. A shared nuclear complement can accompany
+a different mitochondrial inventory.
+
 ## Localize a difference
 
 ```sh

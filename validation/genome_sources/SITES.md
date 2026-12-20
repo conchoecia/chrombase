@@ -1,17 +1,17 @@
 # Genome assembly site log
 
-226 reviewed entries. The latest review was 2026-12-13.
+227 reviewed entries. The latest review was 2026-12-20.
 A project, its data host and a mirror can all appear here. Counts describe routes and evidence.
 No genome sequence downloads were tested. A public listing does not establish permission to reuse data.
 
-[Search guide](SEARCH.md) · [Site table](sources.tsv) · [78 repeatable checks](searches.tsv) · [Assembly inventories](README.md)
+[Search guide](SEARCH.md) · [Site table](sources.tsv) · [82 repeatable checks](searches.tsv) · [Assembly inventories](README.md)
 
 For direct, labeled links see the [Echinobase folders](README.md#echinobase-assembly-directories) and [SIMRbase projects](README.md#simrbase-project-pages-and-filenames).
 
 ## Browse by topic
 
 - [Sequence archives](#sequence-archives) (12)
-- [General repositories](#general-repositories) (15)
+- [General repositories](#general-repositories) (16)
 - [Institutional repositories](#institutional-repositories) (35)
 - [Project collections](#project-collections) (39)
 - [Marine invertebrates](#marine-invertebrates) (23)
@@ -36,10 +36,10 @@ The two steps explain how to find a record and how to follow it to a release.
 
 | Evidence | Entries | What was established |
 |---|---:|---|
-| files | 59 | A genomic file, labeled download control or archive is listed. Contents and access are untested. |
-| record | 28 | A named assembly, accession, release or deposit is described. |
+| files | 60 | A genomic file, labeled download control or archive is listed. Contents and access are untested. |
+| record | 29 | A named assembly, accession, release or deposit is described. |
 | index | 75 | A catalog or directory offers a route to search. |
-| guide | 34 | Documentation, a publication or indexed description supplies the route. |
+| guide | 33 | Documentation, a publication or indexed description supplies the route. |
 | related | 23 | The example yielded related material such as gene models, reports or vouchers. |
 | retired | 2 | A historical route has closed, moved or returned a missing page. |
 | unresolved | 5 | The check did not establish a usable route. Revisit the stated gap. |
@@ -307,6 +307,19 @@ The rat T2T resource describes SHRSP_T2T_submit.fa.gz and separate annotations.
 2. Use the public dataset's file controls only when the genomic sequence is identified. Verify current API requirements before scripting.
 
 Check the version's license and access status. [Supporting information for Mendeley Data](https://dev.mendeley.com/code/datasets_quick_start_guides.html)
+
+<a name="site-geo"></a>
+
+### [NCBI Gene Expression Omnibus](https://www.ncbi.nlm.nih.gov/geo/)
+
+Supplementary assembly files from functional genomics and Hi-C studies · host · [files evidence for NCBI Gene Expression Omnibus](https://ftp.ncbi.nlm.nih.gov/geo/series/GSE268nnn/GSE268050/suppl/) · 2026-12-20
+
+GSE268050 lists two mammoth FASTAs constructed with different reference assemblies. The sample record names the inputs.
+
+1. Search GEO for a species, sample or paper and follow its GSE series. Inspect the series supplementary directory even when a GSM sample has no files.
+2. Use the public series listing. Identify the genomic FASTA separately from reads, contact maps and comparator files. Keep GSE and GSM identifiers separate from assembly accessions.
+
+Check the series record, depositor terms, linked paper and NCBI policies. [Supporting information for NCBI Gene Expression Omnibus](https://www.ncbi.nlm.nih.gov/home/about/policies/)
 
 <a name="site-osf"></a>
 
@@ -2363,16 +2376,16 @@ Check the rights of the assembly and each track separately.
 
 <a name="site-refgenie"></a>
 
-### [Refgenie reference assets](https://registry.opendata.aws/refgenie/)
+### [Refgenie reference assets](https://refgenie.org/)
 
-Analysis-ready reference bundles · mirror · [guide evidence for Refgenie reference assets](https://registry.opendata.aws/refgenie/) · 2026-12-13
+Reference bundles and collection metadata · mirror · [record evidence for Refgenie reference assets](https://api.refgenie.org/v4/genomes?q=GCA_963993115.1) · 2026-12-20
 
-The registry describes prebuilt assets for reference-based analyses.
+The v4 API links a versioned bream assembly to a collection digest. The metadata include individual names, lengths and checksums even when no asset is listed.
 
-1. Search by genome name and asset type. Record the genome digest and asset tag where provided.
-2. Look for an actual FASTA asset and source release. Derived indexes alone are insufficient.
+1. Query the genome catalog by scientific name or exact accession. Verify the returned assembly version and collection digest.
+2. Inspect the collection metadata before looking for a FASTA asset. Compare versioned sequence identifiers, lengths and digests. Keep derived indexes separate.
 
-Check the registry and asset provider terms.
+Check the registry and the terms of the original provider for each asset. [Supporting information for Refgenie reference assets](https://registry.opendata.aws/refgenie/)
 
 <a name="site-senckenberg"></a>
 

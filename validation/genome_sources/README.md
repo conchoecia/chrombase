@@ -23,8 +23,8 @@ populations, haplotypes, release versions or copies in different archives.
 | [oceanomics.tsv](oceanomics.tsv) | 153 | A dated haplotype release with links to its listing and any matching scaffold statistics |
 | [archive_links.tsv](archive_links.tsv) | 2,885 | A cited accession or curated lead and its exact-version public NCBI report where available |
 | [taxon_reports.tsv](taxon_reports.tsv) | 257 | A public binomial query for rows without a returned archive link, including empty responses |
-| [sources.tsv](sources.tsv) | 226 | A reviewed route with evidence, search and retrieval steps, terms and review date |
-| [searches.tsv](searches.tsv) | 78 | A repeatable search, metadata request or object listing, its outcome and a next check |
+| [sources.tsv](sources.tsv) | 227 | A reviewed route with evidence, search and retrieval steps, terms and review date |
+| [searches.tsv](searches.tsv) | 82 | A repeatable search, metadata request or object listing, its outcome and a next check |
 
 **No genome sequences were downloaded.** File names, sizes and checksums come
 from public metadata. A link can require sign-in or access approval. Verify the
