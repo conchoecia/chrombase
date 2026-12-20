@@ -449,6 +449,34 @@ set difference. Repeat the comparison at all stated levels separately.
 An external chromosome-scale assembly can fill a gap even if NCBI holds
 its draft. Never add the two comparisons together.
 
+## Check rights for the selected deposit
+
+When the source leaves the licence blank, look up the **dataset DOI**,
+including its version suffix. Keep it separate from the paper DOI.
+For a DOI registered with DataCite, set `SOURCE_DOI` to the identifier
+without the resolver URL and request only the relevant fields.
+
+```sh
+curl -fsSG 'https://api.datacite.org/dois' \
+  --data-urlencode "query=doi:(\"$SOURCE_DOI\")" \
+  --data-urlencode 'fields[dois]=doi,url,version,state,rightsList'
+```
+
+Compare the returned DOI to the selected one, ignoring case. Keep every
+[DataCite rights statement](https://datacite-metadata-schema.readthedocs.io/en/4.6/properties/rights/),
+its identifier, link and lookup date beside the provider's own terms.
+Record empty fields as unknown. If a statement refers to custom terms,
+inspect that dataset version and any restrictions on the selected file.
+A public metadata record or an open access label alone gives no assurance
+that a particular file is downloadable or licensed for redistribution.
+
+For figshare, check `GET /v2/articles/{id}/versions/{version}` in the
+[public API](https://docs.figshare.com/). Match the selected file ID,
+name and size, and keep the article's embargo and confidentiality fields.
+Distinguish a depositor's `supplied_md5` from the provider's
+`computed_md5`. When only the supplied value exists, preserve that
+qualification in any [checksum comparison](CONTIGS.md#check-a-published-file-checksum).
+
 ## Prepare an authorized download
 
 The survey stops at metadata. For a later transfer, first check the **record's
