@@ -88,6 +88,11 @@ draft inputs, matching chromosome lengths, similar total spans and files
 shared across sources. A citation can name an absent or historical version.
 Follow the exact accession suffix through `ncbi.tsv` or `archive_keys.tsv`.
 A BioProject hit can point to several samples. Keep each hit separately.
+The `exact_span` check flags an identical length under a different species
+assignment. Verify that assignment before interpreting the length.
+Rows with `target_kind=suggestion` explain review links such as label
+matches, current partners, later versions and same-species examples.
+Their `review_only` result leaves the identity question open.
 
 Check `shared_files.tsv` when the selected URL or file checksum appears
 under conflicting taxa, samples, specimens or haplotypes. Inspect the

@@ -502,13 +502,18 @@ def outputs(
         )
     )
     save("screen", columns, checked.values())
-    save("match_checks", match_checks.FIELDS, match_checks.screen(checked, reference, chrom, lengths))
+    links = list(triage.review_links(checked, reference, tax))
+    save(
+        "match_checks",
+        match_checks.FIELDS,
+        match_checks.audit(checked, reference, chrom, lengths, tax, links),
+    )
     conflicts = [r for r in checked.values() if r["shared_file_ids"]]
     save("shared_files", columns, conflicts)
     changes = list(triage.changes(previous, checked))
     save("changes", CHANGE_FIELDS, changes)
     save("unresolved", columns, (v for v in checked.values() if v["queue"] == "unresolved"))
-    save("review_links", triage.REVIEW_LINKS, triage.review_links(checked, reference, tax))
+    save("review_links", triage.REVIEW_LINKS, links)
     save("decisions", triage.DECISIONS, stash.get("decisions", {}).values())
     cohort = list(triage.watch(stash.get("cohort", {}), checked, reference))
     comparison_counts = relationships.export(

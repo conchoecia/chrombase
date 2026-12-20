@@ -1265,7 +1265,7 @@ def test_audit_records_every_hit_and_lower_level_clue(taxdump):
     )
     chrom, lengths = {ACC: [10000, 9000]}, {"Dryad:3": [10001, 9000, 400]}
     checked = triage.screen(inventory, refs, taxonomy.Taxonomy(taxdump), sites, chrom, lengths, {})
-    audit = list(weekly.match_checks.screen(checked, refs, chrom, lengths))
+    audit = list(weekly.match_checks.screen(checked, refs, chrom, lengths, taxonomy.Taxonomy(taxdump)))
     observed = {(r["catalog_id"], r["target"], r["check_performed"]) for r in audit}
     assert ("Dryad:1", ACC, "named_release") in observed
     assert ("Dryad:1", lower, "identifier") in observed
@@ -1322,3 +1322,40 @@ def test_comparison_flags_remain_individual_and_deduplicated():
     item = next(weekly.relationships.work(checked, checks))
     assert item["flags"] == "check_names;check_scope;check_version"
     assert item["next_action"] == "review_hold"
+
+
+def test_log_every_target_including_cross_species_spans_and_suggestions(taxdump):
+    sites, _ = source_guide.tables()
+    refs = listing()
+    refs[ACC]["Assembly Name"] = "Example_1.0"
+    later = OLD.partition(".")[0] + ".2"
+    refs[later] = dict(
+        refs[ACC], **{feeds.ACC_KEY: later, feeds.PAIR: "", "Assembly Name": "Example_2.0"}
+    )
+    inventory = {}
+    weekly.apply_rows(
+        inventory,
+        [
+            external("1", "Example second", total_length="30000000"),
+            external("2", assembly_name="Example_1.0", genome_file="Example_1.0.fa"),
+            external("3", insdc_mentions=OLD),
+            external("4"),
+        ],
+        sites,
+        "file/demo",
+        DAY.date(),
+    )
+    tax = taxonomy.Taxonomy(taxdump)
+    checked = triage.screen(inventory, refs, tax, sites, {}, {}, {})
+    links = list(triage.review_links(checked, refs, tax))
+    audit = list(weekly.match_checks.audit(checked, refs, {}, {}, tax, links))
+    pairs = {(row["catalog_id"], row["target"]) for row in audit}
+    assert {(r["catalog_id"], r["accession"]) for r in links if r["accession"]} <= pairs
+    assert any(r["check_performed"] == "exact_span" and r["result"] == "check_taxonomy" for r in audit)
+    suggestions = [r for r in audit if r["target_kind"] == "suggestion"]
+    assert {"species_example", "build_label", "filename_label", "later_version"} <= {
+        r["check_performed"] for r in suggestions
+    }
+    assert all(
+        r["source_value"] and r["target_value"] and r["result"] == "review_only" for r in suggestions
+    )

@@ -28,6 +28,14 @@ def _ids(row, ref):
 
 def _archive_tests(row, ref, bases, chrom, lengths):
     acc = ref.get(feeds.ACC_KEY, "")
+    if "span_other_taxon" in bases:
+        yield (
+            "exact_span",
+            row["total_length"],
+            ref[feeds.TOTAL],
+            "Equal bp with different species assignments",
+            "check_taxonomy",
+        )
     if "named_release" in bases:
         yield "named_release", acc, acc, "Exact assembly version", "cited"
     if "derived_from" in bases:
@@ -74,7 +82,7 @@ def _line(row, target, kind, bases, method, left, right, rule, outcome, link):
     )
 
 
-def screen(checked, listing, chrom, lengths):
+def screen(checked, listing, chrom, lengths, tax):
     """Reproduce each hit without promoting metadata, species examples or sample IDs to identity."""
     for key, row in sorted(checked.items()):
         targets = defaultdict(set)
@@ -88,6 +96,15 @@ def screen(checked, listing, chrom, lengths):
             targets[acc].add("named_release")
         if feeds.ACC.fullmatch(row["derived_from"]):
             targets[row["derived_from"]].add("derived_from")
+        for acc in row["comparison_accessions"].split(";"):
+            ref = listing.get(acc, {})
+            if (
+                row["total_length"]
+                and ref.get("Assembly Status") == "current"
+                and row["total_length"] == ref[feeds.TOTAL]
+                and str(tax.species_of(int(ref[feeds.TAXON]))) != row["species_id"]
+            ):
+                targets[acc].add("span_other_taxon")
         for acc, bases in sorted(targets.items()):
             ref = listing.get(acc, {feeds.ACC_KEY: acc})
             tests = list(_archive_tests(row, ref, bases, chrom, lengths))
@@ -129,3 +146,57 @@ def screen(checked, listing, chrom, lengths):
                         "check_object",
                         peer["landing_url"],
                     )
+
+
+def _suggestions(row, link, listing):
+    """A review link can be an example or relative, including several reasons for one lead."""
+    acc = link["accession"]
+    for hint in link["basis"].split(";"):
+        if hint in ("no_target", "screen"):
+            continue
+        if hint == "species_example":
+            yield hint, row["species_id"], link["ncbi_species_id"], "Same species only"
+        elif hint in ("build_label", "label_separator", "filename_label"):
+            field = "genome_file" if hint == "filename_label" else "assembly_name"
+            rule = {
+                "build_label": "Same build label ignoring case",
+                "label_separator": "Same build label after normalizing separators",
+                "filename_label": "Build label in filename with token boundaries",
+            }[hint]
+            yield hint, row[field], link["ncbi_build"], rule
+        elif hint in ("current_partner", "later_version"):
+            for old in row["comparison_accessions"].split(";"):
+                if (
+                    not feeds.ACC.fullmatch(old)
+                    or listing.get(old, {}).get("Assembly Status") == "current"
+                ):
+                    continue
+                if hint == "current_partner":
+                    if listing[acc].get(feeds.PAIR) == old:
+                        yield hint, old, acc, "Reciprocal GenBank and RefSeq partners"
+                elif old.partition(".")[0] == acc.partition(".")[0] and int(old.partition(".")[2]) < int(
+                    acc.partition(".")[2]
+                ):
+                    yield hint, old, acc, "Later version of the same accession"
+        else:
+            raise ValueError(f"Unknown review link basis {hint}")
+
+
+def audit(checked, listing, chrom, lengths, tax, links):
+    """Log screen evidence and distinguish additional hints used in the review queue."""
+    yield from screen(checked, listing, chrom, lengths, tax)
+    for link in links:
+        row = checked[link["catalog_id"]]
+        for method, left, right, rule in _suggestions(row, link, listing):
+            yield _line(
+                row,
+                link["accession"],
+                "suggestion",
+                [method],
+                method,
+                left,
+                right,
+                rule,
+                "review_only",
+                link["accession_url"],
+            )
