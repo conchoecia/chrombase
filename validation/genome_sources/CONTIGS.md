@@ -69,6 +69,42 @@ Windows with more than 10% Ns are omitted. Equal samples can miss changes
 between windows. No exact block match also leaves open the possibility of
 shorter matching stretches or a shifted boundary.
 
+## Start with an index if the source publishes one
+
+A [FASTA index](https://www.htslib.org/doc/faidx.html) gives one record name and
+length per line. Some providers expose it separately in a genome browser.
+For example, the [GWH browser](https://ngdc.cncb.ac.cn/gwh/browser/index/Zea_mays/GWHAAJX00000000/GWHAAJX00000002/1/200)
+selects an assembly configuration by its GWH accession. In the
+[example animal configuration](https://ngdc.cncb.ac.cn/gwh/jbrowse2/data/GS/GWHGSEI00000000.1/GWHGSEI00000000.1.json),
+look for `assemblies[].sequence.adapter.faiLocation.uri`. Resolve that relative
+path alongside the configuration. The `.fai` is a text index. A `.gzi` maps
+compressed offsets and cannot substitute for it. Keep the source, date and
+version with the index, and confirm the published record count and span.
+
+Compare a local five-column FASTA index with a versioned NCBI assembly report.
+Supply the provider's published totals where available. The example uses
+shell variables for the selected record and its metadata.
+
+```sh
+python3 scripts/compare_assembly_contigs.py index "$FAI" "$ACCESSION" "$REPORT" \
+  --expected-records "$RECORDS" --expected-bp "$BP" --members inventory.tsv
+```
+
+The default compares the entire archive. Repeat with `--scope nuclear` to
+exclude organelles and units marked non-nuclear, `--scope primary` for records
+in the Primary Assembly unit, or `--scope placed` for assembled chromosomes.
+Each run reports how many archive records and bases it excluded. Use a new
+members file for each scope. A complete subset match can still omit unplaced
+or mitochondrial sequence.
+
+Compare sequence names and versioned accessions separately. The length
+comparison preserves repeated lengths and counts a copy at most once.
+The members table retains both sides without guessing which equal-length
+records correspond. Even a perfect length match leaves base identity untested.
+Check previous versions and alternative haplotypes before choosing an ID.
+If a matching length inventory points to another taxon, hold the species
+assignment for independent sample and sequence evidence.
+
 ## Trace a different scaffold layout
 
 ```sh

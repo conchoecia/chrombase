@@ -39,6 +39,14 @@ def parser():
     archive.add_argument("report", type=Path, help="NCBI assembly_report.txt or its gzip copy")
     archive.add_argument("--ena", type=Path, help="ENA sequence metadata in TSV or TSV.gz")
     archive.add_argument("--members", type=Path, help="Create a TSV of archive sequence evidence")
+    index = sub.add_parser("index", help="Compare a FASTA index with a versioned NCBI report")
+    index.add_argument("fai", type=Path, help="Local five-column .fai or its gzip copy")
+    index.add_argument("accession")
+    index.add_argument("report", type=Path, help="NCBI assembly_report.txt or its gzip copy")
+    index.add_argument("--scope", choices=("all", "nuclear", "primary", "placed"), default="all")
+    index.add_argument("--expected-records", type=int, help="Check source index completeness")
+    index.add_argument("--expected-bp", type=int, help="Verify the source index span")
+    index.add_argument("--members", type=Path, help="List both inventories and length copy counts")
     registry = sub.add_parser("refgenie", help="Compare a local FASTA with Refgenie v4 metadata")
     registry.add_argument("fasta", type=Path)
     registry.add_argument("accession")
@@ -90,6 +98,19 @@ def run(args):
                 return registry_evidence.compare(
                     fasta, args.accession, args.report, args.metadata, args.digest, handle
                 )
+    elif args.command == "index":
+        rows = inv.read_index(args.fai)
+        if args.expected_records is not None and args.expected_records != len(rows):
+            raise ValueError("Unexpected FASTA index record count")
+        if args.expected_bp is not None and args.expected_bp != sum(row.bp for row in rows):
+            raise ValueError("Unexpected FASTA index span")
+        _, entries = inv.assembly_report(args.report, args.accession)
+
+        def evaluate(handle):
+            return dict(
+                accession=args.accession, **inv.compare_index(rows, entries, args.scope, handle)
+            )
+
     elif args.command == "archive":
         profile = ev.read_profile(args.profile)
         gb, entries = inv.assembly_report(args.report, args.accession)

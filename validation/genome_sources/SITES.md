@@ -4,7 +4,7 @@
 A project, its data host and a mirror can all appear here. Counts describe routes and evidence.
 No genome sequence downloads were tested. A public listing does not establish permission to reuse data.
 
-[Search guide](SEARCH.md) · [Site table](sources.tsv) · [82 repeatable checks](searches.tsv) · [Assembly inventories](README.md)
+[Search guide](SEARCH.md) · [Site table](sources.tsv) · [83 repeatable checks](searches.tsv) · [Assembly inventories](README.md)
 
 For direct, labeled links see the [Echinobase folders](README.md#echinobase-assembly-directories) and [SIMRbase projects](README.md#simrbase-project-pages-and-filenames).
 
@@ -102,12 +102,12 @@ Use public releases under the archive terms. Keep INSDC aliases together. [Suppo
 
 ### [GWH](https://ngdc.cncb.ac.cn/gwh/)
 
-Animals and other groups · host · [files evidence for GWH](https://download.cncb.ac.cn/gwh/Animals/) · 2026-12-13
+Animals and other groups · host · [files evidence for GWH](https://download.cncb.ac.cn/gwh/Animals/) · 2026-12-20
 
 The animal directory lists versioned GWH releases including GWHBHRM00000000 for Acanthogobius hasta.
 
 1. Browse assemblies by species or list the Animals directory. Match the GWH identifier to the assembly detail page.
-2. In the matching release folder look for the genome.fasta.gz file. Check linked annotation and chromosome descriptions separately.
+2. In the matching release folder look for the genome.fasta.gz file. Check linked annotation and chromosome descriptions separately. For name and length checks, follow the GWH browser configuration to its separate .fai index. Retain the accession version and check the full release span.
 
 Check the GWH policy and specific release. A GWH accession can also reference an INSDC deposit. [Supporting information for GWH](https://ngdc.cncb.ac.cn/policies)
 
