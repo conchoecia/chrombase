@@ -203,7 +203,8 @@ def audit(checked, listing, chrom, lengths, tax, links):
 
 
 PAIR_FIELDS = (
-    "catalog_id target positive_archive_screen proposal checks check_performed result "
+    "catalog_id target positive_archive_screen source_cites_version archive_index_target "
+    "proposal checks check_performed result "
     "comparison_states holds evidence_sha256 landing_url target_urls"
 ).split()
 
@@ -212,11 +213,14 @@ def pair_index(checked, audit_rows, comparisons, work):
     """Number the methods and results for each source and target, including failed rechecks."""
     pairs = defaultdict(list)
     archive_checks = set()
+    cited = set()
     for row in audit_rows:
         key = row["catalog_id"], row["target"]
         kind = row["target_kind"]
         if kind == "archive":
             archive_checks.add(key)
+            if row["check_performed"] == "named_release":
+                cited.add(key)
         label = "review lead" if kind == "suggestion" else "metadata"
         method = f"{label} / {row['check_performed']} — {row['criterion']}"
         pairs[key].append((method, row["result"], "", "", row["target_url"]))
@@ -227,6 +231,17 @@ def pair_index(checked, audit_rows, comparisons, work):
     }
     if not hits <= archive_checks:
         raise ValueError("A positive archive screen pair has no metadata check")
+    expected = {
+        (key, acc)
+        for key, row in checked.items()
+        for acc in re.findall(r"\bGC[AF]_\d{9}\.\d+\b", row.get("insdc_mentions", ""))
+    }
+    if not expected <= cited:
+        raise ValueError("A cited version lacks a named release check")
+    indexed = {key for key in cited if checked[key[0]].get("queue") == "archive_link"}
+    sources = {k for k, row in checked.items() if row.get("queue") == "archive_link"}
+    if sources != {k for k, _ in indexed}:
+        raise ValueError("An archive index entry lacks a named release check")
     for row in comparisons:
         if not row["accession"]:
             continue  # A source-only finding has no counterpart.
@@ -247,6 +262,8 @@ def pair_index(checked, audit_rows, comparisons, work):
             catalog_id=source,
             target=target,
             positive_archive_screen="yes" if (source, target) in hits else "no",
+            source_cites_version="yes" if (source, target) in cited else "no",
+            archive_index_target="yes" if (source, target) in indexed else "no",
             proposal=target if target in item.get("proposal", "").split(";") else "",
             checks=len(tests),
             check_performed=" | ".join(f"[{i}] {v}" for i, v in enumerate(methods, 1)),

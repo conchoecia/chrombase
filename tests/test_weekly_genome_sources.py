@@ -1377,6 +1377,57 @@ def test_log_every_target_including_cross_species_spans_and_suggestions(taxdump)
     )
 
 
+def test_archive_link_prefers_named_version_over_another_assembly_of_the_sample(taxdump):
+    sites, _ = source_guide.tables()
+    tax = taxonomy.Taxonomy(taxdump)
+    refs = feeds.listing(map(feeds.report, [report(OLD), report(ACC)]))
+    sample = report()["assembly_info"]["biosample"]["accession"]
+    inventory = {}
+    release = external(insdc_mentions=ACC, origin="INSDC", biosample=sample)
+    weekly.apply_rows(inventory, [release], sites, "file/demo", DAY.date())
+    checked = triage.screen(inventory, refs, tax, sites, {}, {}, {})
+    row = checked[release["catalog_id"]]
+    assert row["queue"] == "archive_link"
+    assert row["ncbi_example"] == ACC
+    assert set(row["comparison_accessions"].split(";")) == {OLD, ACC}
+    audit = weekly.match_checks
+    tests = list(audit.screen(checked, refs, {}, {}, tax))
+    by_id = {r["target"]: r for r in audit.pair_index(checked, tests, [], {})}
+    assert by_id[ACC]["archive_index_target"] == by_id[ACC]["source_cites_version"] == "yes"
+    assert by_id[OLD]["positive_archive_screen"] == "yes"
+    assert by_id[OLD]["archive_index_target"] == by_id[OLD]["source_cites_version"] == "no"
+    with pytest.raises(ValueError, match="lacks a named release"):
+        unrelated = [r for r in tests if r["check_performed"] != "named_release"]
+        list(audit.pair_index(checked, unrelated, [], {}))
+
+
+def test_pair_index_keeps_citation_distinct_from_a_current_index_entry():
+    audit = weekly.match_checks
+    source = "Example:1"
+    test = {
+        "catalog_id": source,
+        "target": OLD,
+        "target_kind": "archive",
+        "check_performed": "named_release",
+        "criterion": "Exact assembly version",
+        "result": "cited",
+        "target_url": "https://example.org/archive",
+    }
+    checked = {source: {"queue": "unresolved"}}
+    (old,) = audit.pair_index(checked, [test], [], {})
+    assert old["source_cites_version"] == "yes"
+    assert old["positive_archive_screen"] == old["archive_index_target"] == "no"
+    checked[source]["queue"] = "archive_link"
+    (link,) = audit.pair_index(checked, [dict(test, target=ACC)], [], {})
+    assert link["source_cites_version"] == link["archive_index_target"] == "yes"
+    assert link["positive_archive_screen"] == "no"
+    checked[source]["insdc_mentions"] = f"{ACC};{PAIR}"
+    with pytest.raises(ValueError, match="lacks a named release"):
+        list(audit.pair_index(checked, [dict(test, target=ACC)], [], {}))
+    both = [dict(test, target=acc) for acc in (ACC, PAIR)]
+    assert [r["archive_index_target"] for r in audit.pair_index(checked, both, [], {})] == ["yes", "yes"]
+
+
 def test_pair_index_links_methods_to_outcomes_and_keeps_review_leads_separate():
     audit = weekly.match_checks
     source = "Example:1"

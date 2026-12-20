@@ -147,6 +147,9 @@ def decide(row, active, groups, taxa, by_taxon, by_span, old_versions):
                 "span_conflict",
                 "Check sequence inclusions, lengths and release versions",
             )
+        # A sample can support several assemblies, including distinct haplotypes.
+        # Show the version the source actually cites for this archive link.
+        row["ncbi_example"] = min(cited)
         return (
             "archive_link",
             "current_archive_index",

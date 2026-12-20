@@ -88,6 +88,16 @@ leads, reported drafts and stale comparisons can also have entries in
 this index. The `proposal` and `holds` columns give the current review
 decision. The index preserves contrary results for the same target.
 
+Use `source_cites_version=yes` to see exactly which versions the source
+mentions, including historical citations. Use `archive_index_target=yes`
+for an explicit link to one current archive group from a provider index.
+Both reciprocal GenBank and RefSeq accessions may be cited. An index
+entry can refer to a lower-level assembly outside the chromosome screen.
+The `ncbi_example` for these rows is a cited accession. Elsewhere it is
+a species example. Other assemblies can share a BioSample, including
+alternate haplotypes. Keep their checks separate. A citation alone
+does not establish file identity.
+
 Open `match_checks.tsv` for details. Each row identifies the catalog record, target
 and test performed, both observed values, the criterion and the outcome.
 A match can have several rows. These cover shared identifiers, declarations,
