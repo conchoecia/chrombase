@@ -71,7 +71,7 @@ text. Store local annotations separately from the immutable snapshots.
 | Question | Files under `current/` |
 |---|---|
 | What was checked, when and how? | `sites.tsv` lists every registered site, method, last attempt, last success, next due date, failures and terms. `manual.tsv` identifies checks needing attention. |
-| Which archive versions might the reference have missed? | `ena_assemblies.tsv` and `ena_updates.tsv` compare versioned releases. `ena_wgs.tsv`, `ena_searches.tsv` and `ena_wgs_links.tsv` record the component sets, targeted checks and candidate versions. |
+| Which archive versions might the reference have missed? | `ena_assemblies.tsv` and `ena_updates.tsv` compare versioned releases. `ena_components.tsv` checks organelle scope. `ena_wgs.tsv`, `ena_searches.tsv` and `ena_wgs_links.tsv` record the component sets, targeted checks and candidate versions. |
 | What is different? | `changes.tsv` tracks new, changed, absent, returning or reclassified records. `ncbi_changes.tsv` covers reference releases and status changes. `index_changes.tsv` and `link_changes.tsv` show index and page changes. |
 | Where can we find new sources? | `leads.tsv`, `lead_changes.tsv`, `new_hosts.tsv`, `deposits.tsv` and `file_leads.tsv`. Review each before adding it to the register. |
 | Which records are ready to evaluate? | `candidates.tsv` lists automatically flagged records. `distinct.tsv` lists chromosome-scale releases marked distinct by a reviewer. Both use the Chrombase catalog columns. Check the sample, assembly, access conditions, provenance, release history and potential mirrors before intake. |
@@ -190,7 +190,7 @@ sequence validation merely because its metadata was listed.
 Use `--live --feed ena` with the state and taxonomy arguments above to select
 the [European Nucleotide Archive](https://ena-docs.readthedocs.io/en/latest/retrieval/programmatic-access/advanced-search.html).
 The default live run includes this reader. Each table records the check,
-outcome and result. A row in these five tables never creates an additional
+outcome and result. A row in these six tables never creates an additional
 external genome in the counts.
 
 1. Read the public assembly and WGS set indexes for
@@ -218,6 +218,28 @@ external genome in the counts.
    the assembly stem, taxon, sample, project and span. Missing values remain
    unknown. Several versions may share the same contigs. Use the exact
    assembly report and [sequence checks](CONTIGS.md) to establish identity.
+5. Inspect `ena_components.tsv` before interpreting small complete genomes
+   or chromosome-level releases. [ENA accepts organelles at these levels](https://ena-docs.readthedocs.io/en/latest/submit/fileprep/assembly.html).
+   For full releases up to 1 Mb with a positive span, read the exact assembly
+   XML and the [component metadata fields](https://www.ebi.ac.uk/ena/portal/api/returnFields?result=sequence).
+   Size selects the checks. It never determines the classification.
+
+The `mitochondrial_only` flag requires an exact assembly version and taxon,
+a complete list of versioned components, and agreement between their summed
+span, the assembly XML and the catalog. The number of components must equal
+the reported scaffold count. Both indexes must identify every component as
+mitochondrial and neither assembly record can report a WGS set. A different
+component taxon or missing parent pointer still needs separate review in
+`link_check`. A name alone earns only `mitochondrial_label_only`.
+
+The two component requests are batched by assembly (up to 50 versions) and
+by component (up to 60 accession stems). The reader checks the returned
+component versions. It accepts at most 2,000 assemblies and 3,000 distinct
+component stems per run. The table provides single-record URLs to repeat
+each check. The sequence metadata endpoint returns fields such as length
+and provider MD5. It does not transfer sequence data. A missing type or
+unexamined assembly remains outside the verified mitochondrial count.
+These annotations leave the supplied NCBI listing unchanged.
 
 ## What the readers check
 

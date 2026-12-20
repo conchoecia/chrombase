@@ -24,7 +24,7 @@ populations, haplotypes, release versions or copies in different archives.
 | [archive_links.tsv](archive_links.tsv) | 2,885 | A cited accession or curated lead and its exact-version public NCBI report where available |
 | [taxon_reports.tsv](taxon_reports.tsv) | 257 | A public binomial query for rows without a returned archive link, including empty responses |
 | [sources.tsv](sources.tsv) | 227 | A reviewed route with evidence, search and retrieval steps, terms and review date |
-| [searches.tsv](searches.tsv) | 85 | A repeatable search, metadata request or object listing, its outcome and a next check |
+| [searches.tsv](searches.tsv) | 87 | A repeatable search, metadata request or object listing, its outcome and a next check |
 
 **No genome sequences were downloaded.** File names, sizes and checksums come
 from public metadata. A link can require sign-in or access approval. Verify the

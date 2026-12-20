@@ -10,9 +10,11 @@ import io
 import re
 from urllib.parse import parse_qs, urlencode, urlsplit
 
-PORTAL = "https://www.ebi.ac.uk/ena/portal/api/search"
+from validation.genome_sources import ena_components
+
+PORTAL = ena_components.PORTAL
 BROWSER = "https://www.ebi.ac.uk/ena/browser/view/"
-QUERY = "tax_tree(33208) AND NOT tax_tree(9605)"
+QUERY = ena_components.QUERY
 LIMIT = 60_000
 MAX_BYTES = 24_000_000
 ASSEMBLY = (
@@ -74,7 +76,7 @@ def exact_url(keys):
 
 
 def allowed(url):
-    if url in URLS.values():
+    if url in URLS.values() or ena_components.allowed(url):
         return True
     if not url.startswith(PORTAL + "?") or len(url) > 4_000:
         return False
@@ -247,6 +249,7 @@ def collect(client, digest):
                     result=f"{len(hits)} assembly versions returned for this key. A search can miss recent entries.",
                 ))
 
+    components = ena_components.collect(client, assemblies)
     index = {}
     for result, records in (("assembly", assemblies), ("wgs_set", masters)):
         for identifier, row in records.items():
@@ -254,9 +257,11 @@ def collect(client, digest):
             update = changes.get(identifier)
             if update and update["outcome"] in {"added_by_date", "newer_metadata"}:
                 route = "date_query"
+            items = components.get(identifier, [])
             index[identifier] = dict(
-                update=update,
-                detail=result, landing_url=BROWSER + identifier, revision=digest(row),
+                update=update, components=items,
+                detail=result, landing_url=BROWSER + identifier,
+                revision=digest([row, items]) if items else digest(row),
                 record=row, route=route,
                 searches=checks.get(row["wgs_set"], []) if result == "wgs_set" else [],
             )
@@ -318,7 +323,7 @@ def export(save, index, reference):
             )))
     assemblies, masters, links = [], [], []
     searches = {}
-    changes = []
+    changes, components = [], []
     for version, item in sorted(index.items()):
         if item["detail"] != "assembly":
             continue
@@ -342,13 +347,18 @@ def export(save, index, reference):
         full = row["genome_representation"] == "full" and int(row["base_count"] or 0) > 0
         if update and update["outcome"] == "same_date_conflict":
             full = False
+        reports = item.get("components", [])
+        components.extend(reports)
+        scope = "full_positive_span" if full else "review_scope"
+        if reports:
+            scope = reports[0]["outcome"] if full else "review_scope"
         assemblies.append(dict(
             **row, assembly_version=version, landing_url=item["landing_url"], search_method=item["route"],
             ncbi_status=match.get("Assembly Status", ""), ncbi_bp=reference_bp,
             span_check=span(row["base_count"], reference_bp),
             taxon_check=compare(row["tax_id"], match.get("Organism Taxonomic ID", "")),
             listed_versions=";".join(sorted(stems.get(stem, []))),
-            scope="full_positive_span" if full else "review_scope",
+            scope=scope,
             check_performed="Compared the exact GCA version, current-version pointers and other versions in the supplied NCBI listing.",
             outcome=outcome, result="Assembly metadata only. Absence from this listing does not establish absence from INSDC.",
         ))
@@ -376,6 +386,7 @@ def export(save, index, reference):
         "assembly_version landing_url search_method ncbi_status ncbi_bp span_check taxon_check listed_versions scope"
     ).split() + CHECK, assemblies)
     save("ena_updates", UPDATES, changes)
+    save("ena_components", ena_components.OUTPUT, components)
     save("ena_wgs", MASTERS + ["landing_url", "linked_versions"] + CHECK, masters)
     save("ena_wgs_links", LINKS, links)
     save("ena_searches", [
@@ -383,6 +394,7 @@ def export(save, index, reference):
     ] + CHECK, [searches[k] for k in sorted(searches)])
     return dict(
         ena_assemblies=len(assemblies), ena_wgs=len(masters), ena_wgs_links=len(links),
-        ena_searches=len(searches), ena_updates=len(changes),
+        ena_searches=len(searches), ena_updates=len(changes), ena_components=len(components),
+        ena_mitochondrial_only=sum(r["scope"] == "mitochondrial_only" for r in assemblies),
         ena_wgs_unlinked=sum(not m["linked_versions"] for m in masters),
     )

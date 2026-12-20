@@ -211,3 +211,132 @@ def test_only_fixed_ena_metadata_requests():
             assert not feeds.allowed(bad)
     assert not feeds.allowed(ena.recent_url(DAY).replace("2025-04-20", "2025-02-31"))
     assert not feeds.allowed("https://www.ebi.ac.uk/ena/browser/api/fasta/" + A + ".1")
+
+
+def small_release(**kwargs):
+    return assembly(**dict({"assembly_level": "complete genome", "base_count": "18123"}, **kwargs))
+
+
+def xml(versions, ids=("AA123456.1",), role="Mitochondrion", bp=18123, count=1, tax="98", extra=""):
+    items = "".join(f'<CHROMOSOME accession="{k}"><TYPE>{role}</TYPE></CHROMOSOME>' for k in ids)
+    stats = "".join(
+        f"<ASSEMBLY_ATTRIBUTE><TAG>{k}</TAG><VALUE>{v}</VALUE></ASSEMBLY_ATTRIBUTE>"
+        for k, v in (("total-length", bp), ("scaffold-count", count))
+    )
+    records = "".join(
+        f'<ASSEMBLY accession="{v}"><TAXON><TAXON_ID>{tax}</TAXON_ID></TAXON>'
+        f"<CHROMOSOMES>{items}</CHROMOSOMES><ASSEMBLY_ATTRIBUTES>{stats}</ASSEMBLY_ATTRIBUTES>"
+        f"{extra}</ASSEMBLY>" for v in versions
+    )
+    return f"<ASSEMBLY_SET>{records}</ASSEMBLY_SET>".encode()
+
+
+def molecule(**kwargs):
+    row = dict(
+        accession="AA123456", sequence_version="1", base_count="18123", organelle="mitochondrion",
+        assembly_accession=A, sequence_md5="a" * 32, tax_id="98",
+    )
+    return dict(row, **kwargs)
+
+
+class ComponentReader(Reader):
+    def read(self, url, *, limit):
+        from validation.genome_sources import ena_components as components
+
+        assert feeds.allowed(url)
+        self.urls.append(url)
+        if url.startswith(components.XML):
+            assert limit == components.XML_LIMIT
+        elif url.startswith(ena.PORTAL + "?result=sequence&"):
+            assert limit == components.TSV_LIMIT
+        else:
+            assert limit == ena.MAX_BYTES
+        return next(self.pages)
+
+
+def test_multipart_mitochondrial_release_and_missing_pointer():
+    from validation.genome_sources import ena_components as components
+
+    row = small_release(wgs_set="")
+    main = table(assembly(B), row)
+    reader = ComponentReader(
+        main, table(master()), main,
+        xml([A + ".1"], ids=["AA123456.1", "BB123456.2"], count=2),
+        table(molecule(base_count="8000"), molecule(
+            accession="BB123456", sequence_version="2", base_count="10123", assembly_accession="",
+        )),
+    )
+    result = ena.collect(reader, feeds.digest)
+    assert reader.urls[-2:] == [components.xml_url([A + ".1"]), components.metadata_url(["AA123456", "BB123456"])]
+    data = export(result["index"], {})
+    assert data["ena_assemblies"][0]["scope"] == "mitochondrial_only"
+    checks = data["ena_components"]
+    assert [r["link_check"] for r in checks] == ["consistent", "missing_assembly_pointer"]
+    assert all(r["total_component_bp"] == 18123 and r["inventory_check"] == "complete" for r in checks)
+    assert all(r["outcome"] == "mitochondrial_only" for r in checks)
+    assert checks[1]["observed_component"] == "BB123456.2"
+
+
+@pytest.mark.parametrize("xml_changes,record_changes,expected", [
+    ({"bp": 18122}, {}, "incomplete_inventory"),
+    ({"count": 2}, {}, "incomplete_inventory"),
+    ({"tax": "987"}, {}, "incomplete_inventory"),
+    ({"extra": "<WGS_SET/>"}, {}, "incomplete_inventory"),
+    ({"role": "Chromosome"}, {}, "check_small_assembly"),
+    ({}, {"sequence_version": "2"}, "incomplete_inventory"),
+    ({}, {"base_count": "18122"}, "incomplete_inventory"),
+    ({}, {"organelle": ""}, "check_small_assembly"),
+])
+def test_size_or_one_matching_annotation_is_insufficient(xml_changes, record_changes, expected):
+    from validation.genome_sources import ena_components as components
+
+    reader = ComponentReader(xml([A + ".1"], **xml_changes), table(molecule(**record_changes)))
+    checks = components.collect(reader, {A + ".1": small_release(wgs_set="")})
+    assert checks[A + ".1"][0]["outcome"] == expected
+
+
+def test_small_release_scope_preserves_classification_and_flags():
+    from validation.genome_sources import ena_components as components
+
+    version = A + ".1"
+    first = small_release(wgs_set="", assembly_name="Example mitochondrial genome")
+    client = ComponentReader(xml([version], role="Chromosome"), table(molecule(organelle="")))
+    check = components.collect(client, {version: first})[version][0]
+    assert check["outcome"] == "mitochondrial_label_only"
+    client = ComponentReader(xml([version]), table(molecule(tax_id="711")))
+    check = components.collect(client, {version: first})[version][0]
+    assert check["link_check"] == "different_taxon"
+    assert "discrepancy" in check["result"]
+    assert not components.collect(ComponentReader(), {
+        version: small_release(base_count="1000001"), B + ".1": small_release(genome_representation="partial"),
+    })
+
+
+def test_component_requests_and_parsers_are_bounded():
+    from validation.genome_sources import ena_components as components
+
+    version = A + ".1"
+    for data in [
+        b"<!DOCTYPE records><ASSEMBLY_SET/>", b"<broken>", xml([B + ".1"]),
+        xml([version, version]), xml([version], ids=["AA123456.1", "AA123456.1"]),
+        xml([version], ids=["AA123456"]), xml([version], count="unknown"),
+    ]:
+        with pytest.raises(ValueError):
+            components.parse_xml(data, [version])
+    for data in [
+        table(molecule(), molecule()), table(molecule(sequence_md5="invalid")),
+        table(molecule(accession="BB123456")), table(molecule(tax_id="9606")),
+        b"unexpected\tfields\n", table(molecule())[:-1],
+    ]:
+        with pytest.raises(ValueError):
+            components.parse_metadata(data, ["AA123456"])
+    metadata = components.metadata_url(["AA123456"])
+    for url in [
+        components.XML + "AA123456", components.XML + version + "?download=true",
+        components.XML + ",".join([version] * (components.XML_BATCH + 1)),
+        components.XML.replace("/xml/", "/fasta/") + version, metadata + "&limit=0",
+        metadata.replace("sequence_md5", "sequence"), metadata.replace("33208", "9606"),
+    ]:
+        assert not feeds.allowed(url)
+    with pytest.raises(ValueError):
+        components.metadata_url(["AA123456"] * (components.COMPONENT_BATCH + 1))

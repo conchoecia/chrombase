@@ -4,7 +4,7 @@
 A project, its data host and a mirror can all appear here. Counts describe routes and evidence.
 No genome sequence downloads were tested. A public listing does not establish permission to reuse data.
 
-[Search guide](SEARCH.md) · [Site table](sources.tsv) · [85 repeatable checks](searches.tsv) · [Assembly inventories](README.md)
+[Search guide](SEARCH.md) · [Site table](sources.tsv) · [87 repeatable checks](searches.tsv) · [Assembly inventories](README.md)
 
 For direct, labeled links see the [Echinobase folders](README.md#echinobase-assembly-directories) and [SIMRbase projects](README.md#simrbase-project-pages-and-filenames).
 
