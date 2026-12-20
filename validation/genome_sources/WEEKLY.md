@@ -309,9 +309,11 @@ cover all historical JGI projects. Records marked `PURGED` need restoration.
 ## Resolve a group
 
 If the release offers a separate `.fai`, [compare its record inventory](CONTIGS.md#start-with-an-index-if-the-source-publishes-one)
-with the versioned NCBI report before requesting sequence data. Include older
-versions when the current span differs. Keep a matching input draft or a
-chromosome-only subset distinct from the complete source build.
+with the versioned NCBI report before requesting sequence data.
+[Check all available versions](CONTIGS.md#check-all-available-assembly-versions)
+when you have multiple reports. Two releases can match the same number of
+records while only one has the same inventory. Keep a matching input draft
+or a chromosome-only subset distinct from the complete source build.
 
 Use `--watchlist FILE` once to track a previously grouped review list.
 Give each group a stable `group` value and a semicolon-separated `catalog_ids`

@@ -173,6 +173,47 @@ Check previous versions and alternative haplotypes before choosing an ID.
 If a matching length inventory points to another taxon, hold the species
 assignment for independent sample and sequence evidence.
 
+## Check all available assembly versions
+
+A release with two extra scaffolds can share every source record with a
+deposit. Another release may have exactly the same inventory as the deposit.
+Comparing only the count of shared records would tie the two candidates.
+
+Use `scan-inventories` to screen a collection of local indexes or finished
+profiles against every supplied NCBI assembly report. Include previous and
+current versions. Give each source file or archive member a distinct ID
+and each report its versioned GCA or GCF accession. The input is a
+tab-separated file with four columns in this order.
+
+| Column | Value |
+| --- | --- |
+| `id` | Unique source label or exact accession from the report |
+| `kind` | `index` for a five-column FASTA index, `profile` for a completed profile, or `report` for an NCBI assembly report |
+| `path` | Local file, resolved relative to the input list |
+| `sha256` | Lowercase SHA-256 of the file as stored, including compression |
+
+```bash
+python3 scripts/compare_assembly_contigs.py scan-inventories inventories.tsv \
+  --matches version-checks.tsv > version-summary.json
+```
+
+The command works offline. It reads one input at a time, verifies its
+checksum and examines the full, nuclear, primary and placed record sets of
+each report. For each scope it sorts the lengths with every copy retained,
+encodes each as an unsigned 64-bit little-endian integer and hashes the
+result. The output keeps every matching version, lists matching scopes for
+that version together and records a negative result for every source with
+no equal inventory. The summary binds the input list by SHA-256 and counts
+all source and report pairs. An invalid report, partial profile or changed
+checksum stops the scan before the matches file is published.
+
+Record lengths can agree across different samples, orientations or
+sequences. For each candidate, check the organism, specimen, haplotype,
+release history and the actual source member. Follow up with the
+[sequence comparisons](#find-matches-across-a-collection) and retain
+the separate checks for each version. A negative screen covers only
+the supplied reports and scopes.
+
 ## Compare a local profile with NCBI gap coordinates
 
 For the exact assembly version, use the matching `*_assembly_report.txt`

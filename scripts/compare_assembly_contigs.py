@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from external_genomes import contig_evidence as ev, assembly_inventory as inv, trace_blocks  # noqa: E402
 from external_genomes import file_manifest, gap_evidence, registry_evidence  # noqa: E402
 from external_genomes import component_layout, path_evidence, profile_scan  # noqa: E402
+from external_genomes import inventory_scan  # noqa: E402
 
 
 def parser():
@@ -28,6 +29,11 @@ def parser():
     )
     profile.add_argument("--window", type=int, default=4096, help="Bases per sample")
     profile.add_argument("--expected-bp", type=int, help="Verify total span before publishing")
+    inventories = sub.add_parser(
+        "scan-inventories", help="Screen all supplied report versions by record lengths"
+    )
+    inventories.add_argument("manifest", type=Path, help="TSV of id, kind, path and sha256")
+    inventories.add_argument("--matches", dest="members", type=Path, required=True, help="New evidence TSV")
     scan = sub.add_parser("scan", help="Find candidate pairs in a list of completed profiles")
     scan.add_argument("manifest", type=Path, help="TSV of id, profile and sha256")
     scan.add_argument("--matches", dest="members", type=Path, required=True, help="New lead TSV")
@@ -152,6 +158,11 @@ def run(args):
         def evaluate(handle):
             with nullcontext(sys.stdin.buffer) if args.draft == "-" else open(args.draft, "rb") as src:
                 return path_evidence.verify(product, layout, ev.binary_input(src), handle)
+
+    elif args.command == "scan-inventories":
+
+        def evaluate(handle):
+            return inventory_scan.scan(args.manifest, handle)
 
     elif args.command == "scan":
 
