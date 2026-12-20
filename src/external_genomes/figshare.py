@@ -85,6 +85,14 @@ def search(client, query, page_size=1000, max_pages=50, progress=None):
     return ids
 
 
+def _non_genome(name):
+    # A nuclear release may explicitly include or omit the mitochondrion.
+    name = re.sub(r"(?<![a-z])(?:with|without|wo)[._ -]+(?:mt|mito)(?![a-z])", " ", name, flags=re.I)
+    # cDNA, mRNA and ncRNA can be split in the middle by camelCase tokenization.
+    return (bool(re.search(r"(?<![a-z])(?:cdna|[mr]rna|ncrna|lncrna)(?![a-z])", name, re.I))
+            or _named(name, _NOT_GENOME_WORDS, _NOT_GENOME_STEMS))
+
+
 def classify_files(files):
     """Pick the genome FASTA, annotation and protein FASTA from an item's file list."""
     genomes, archives, gffs, proteins, other = [], [], [], [], []
@@ -96,7 +104,7 @@ def classify_files(files):
             if (_named(name, _PROTEIN_WORDS) or name.lower().endswith((".faa", ".faa.gz"))) \
                     and not re.search(r"genom", name, re.I):
                 proteins.append(f)
-            elif size >= MIN_GENOME_BYTES and not _named(name, _NOT_GENOME_WORDS, _NOT_GENOME_STEMS):
+            elif size >= MIN_GENOME_BYTES and not _non_genome(name):
                 genomes.append(f)
             else:
                 other.append(f)
@@ -133,19 +141,72 @@ def species_candidates(item):
     return names
 
 
-def record(item):
+def _file_key(file):
+    """Group related files before ranking alternative annotations."""
+    return file["name"].rsplit("/", 1)[-1].split(".")[0]
+
+
+def _binomial(file):
+    hit = re.fullmatch(r"([A-Z][a-z]{2,})_([A-Za-z][a-z]{2,})", _file_key(file))
+    if not hit or any(w.lower() in _STOP or w.lower() in _NOT_GENOME_WORDS for w in hit.groups()):
+        return ""
+    return f"{hit[1]} {hit[2].lower()}"
+
+
+def _haplotype(file):
+    hit = re.search(r"(?:^|[._ -])(hap(?:lotype)?[._ -]?[12]|mat(?:ernal)?|pat(?:ernal)?)(?=[._ -]|$)",
+                    file["name"], re.I)
+    if not hit:
+        return ""
+    label = hit[1].lower()
+    return label[-1] if label.startswith("hap") else label[:3]
+
+
+def _file_context(genome, genomes, gffs, proteins, names):
+    """Separate species, coordinate releases and haplotypes in multi-file deposits."""
+    labels = {_binomial(f) for f in genomes} - {""}
+    keys = {_file_key(f) for f in genomes}
+    codes = {k for k in keys if re.fullmatch("[A-Z]{2,5}", k)}
+    prefixed = {k.split("_")[0] for k in keys if re.search("_pseudochrom", k, re.I)}
+    mixed = len(labels) > 1 or len(codes) > 1 or len(prefixed) > 1
+    hap = _haplotype(genome)
+    key = _file_key(genome).casefold()
+
+    def compatible(file):
+        if mixed and _file_key(file).casefold() != key:
+            return False
+        if _haplotype(file) and _haplotype(file) != hap:
+            return False
+        acc = re.search(r"GC[AF]_\d{9}\.\d+", file["name"])
+        if acc and acc[0] not in genome["name"]:
+            # An annotation remapped to an archive release may use different coordinates.
+            return False
+        return True
+
+    if mixed:
+        # Short codes and common names need a separate file-to-taxon key.
+        candidate = _binomial(genome)
+        names = [candidate] if candidate and len(labels) > 1 else []
+    return names, [f for f in gffs if compatible(f)], [f for f in proteins if compatible(f)], mixed
+
+
+def record(item, *, selected=None):
     """One catalog row for a figshare item that shares a genome, or None."""
     files = item.get("files") or []
     genomes, archives, gffs, proteins = classify_files(files)
     text = plain(item.get("title", "")) + " " + plain(item.get("description", ""))
     if not (genomes or archives) or not _GENOMIC_WORDS.search(text):
         return None
-    genome = _choose(genomes) or _choose(archives)
+    if selected is not None and selected not in genomes:
+        raise ValueError("Selected file is not a genomic candidate in this deposit")
+    genome = selected or _choose(genomes) or _choose(archives)
+    names, gffs, proteins, mixed = _file_context(genome, genomes, gffs, proteins, species_candidates(item))
     gff = _choose(gffs, prefer=r"gff3|final|evm|braker|maker|annotation", avoid=r"repeat|te\b")
     protein = _choose(proteins, prefer=r"final|longest|evm|braker", avoid=r"cds")
     claim = CHROMOSOME_CLAIM.search(text)
-    names = species_candidates(item)
     notes = []
+    if mixed:
+        notes.append("Distinct file prefixes. Verify the species and assembly for this file.")
     if not genomes:
         notes.append(f"genome only inside an archive ({genome['name']})")
     if len(genomes) > 1:
@@ -166,7 +227,7 @@ def record(item):
         release_date=(item.get("published_date") or "")[:10], source_doi=item.get("doi", ""),
         doi=(paper_dois(item) or [""])[0], paper_title=plain(item.get("resource_title") or ""),
         publication=";".join(links), license=license_,
-        insdc_mentions=insdc_mentions(text, " ".join(links)),
+        insdc_mentions=[] if mixed else insdc_mentions(text, " ".join(links)),
         genome_url=url(genome), genome_bytes=(genome or {}).get("size", ""),
         genome_md5=(genome or {}).get("computed_md5", "") or (genome or {}).get("supplied_md5", ""),
         gff_url=url(gff), gff_bytes=(gff or {}).get("size", ""), gff_md5=(gff or {}).get("computed_md5", ""),

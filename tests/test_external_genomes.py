@@ -107,6 +107,15 @@ def test_dnazoo_layout_lengths():
     assert dnazoo.layout_lengths(layout) == [650, 7]
 
 
+def test_dnazoo_count_signed_explicit_gaps_exactly_once():
+    layout = (">part:::gap 1 20\n>part2 2 30\n>part3 3 40\n>hic_gap_12 4 500\n"
+              ">HIC_GAP 5 200\n1 -4 -2 4 3\n1 5 3\n-1\n2 3\n")
+    assert dnazoo.layout_lengths(layout, gap=25) == [1090, 260, 95, 20]
+    for invalid in (">part 1 30\n0\n", ">part 1 30\n>contig 1 40\n1\n", ">gap 0 5\n0\n"):
+        with pytest.raises(ValueError):
+            dnazoo.layout_lengths(invalid)
+
+
 def test_figshare_item_to_row():
     item = {"id": 123, "version": 2, "title": "<b>Chromosome-level genome of the cricket <i>Gryllus testus</i></b>",
             "description": "<p>The assembly was anchored to 14 chromosomes. Also at NCBI as GCA_000000001.1.</p>",
@@ -464,3 +473,44 @@ def test_gwh_page_pubmed_links_and_paper_lookup():
     papers.fill(rows, Fake())
     assert rows[0]["doi"] == "10.1126/sciadv.aax5751" and rows[0]["paper_title"] == "Genomic evidence"
     assert rows[1]["paper_title"] == "From Crossref"
+
+
+def test_dnazoo_pairs_a_release_with_its_own_layout(monkeypatch):
+    class Client:
+        def get(self, url):
+            return json.dumps({"chromlengthAssembly": {"name": "release"}})
+
+    def selected(*names):
+        files = [("Example/" + name, 100, "") for name in ("README.json", *names)]
+        monkeypatch.setattr(dnazoo, "_list", lambda *_: (files, []))
+        return dnazoo.record(Client(), "Example/")
+
+    row = selected("release_HiC.fasta.gz", "release.assembly", "release_HiC.assembly")
+    assert row["assembly_layout_url"].endswith("/release_HiC.assembly")
+    row = selected("release_HiC.fasta.gz", "release.assembly")
+    assert row["assembly_layout_url"] == ""
+    row = selected("draft_HiC.fasta.gz", "draft_HiC.assembly", "draft.gff.gz",
+                   "supp/release.fasta.gz", "supp/release.assembly")
+    assert row["genome_url"].endswith("/supp/release.fasta.gz")
+    assert row["assembly_layout_url"].endswith("/supp/release.assembly")
+    assert not row["gff_url"]
+    with pytest.raises(ValueError, match="binary"):
+        dnazoo.layout_lengths(">a\x00 1 10\n1\n")
+
+
+def test_figshare_distinguishes_genome_including_mt_from_cdna():
+    files = [{"name": name, "size": 90_000_000} for name in
+             ("x.cDNA.fasta", "x.mRNA.fa", "x.MT.fa", "x.hap1.with-MT.fasta", "x.hap2.wo-MT.fa.gz")]
+    assert figshare.classify_files(files)[0] == files[3:]
+
+
+def test_figshare_keeps_an_annotation_on_the_selected_release():
+    def file(name, size):
+        return {"name": name, "size": size, "download_url": "https://example.org/" + name}
+    item = dict(id=56, title="Chromosome assembly of Example animal", files=[
+        file("v2.hap1.fa.gz", 50_000_000),
+        file("v2.hap1.gff3", 1_000),
+        file("v2.hap2.gff3", 10_000),
+        file("v2_GCA_000000001.1.gff3", 100_000),
+    ])
+    assert figshare.record(item)["gff_url"].endswith("v2.hap1.gff3")

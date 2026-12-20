@@ -63,11 +63,22 @@ def record(client, folder):
     chrom = info.get("chromlengthAssembly") or {}
     draft = info.get("draftAssembly") or {}
     name = chrom.get("name", "")
-    genome = next((f for f in top if name and f[0] == name + ".fasta.gz"), None) or \
-        _best(top, r"_HiC\.fasta\.gz$")
+    # Use the release named by README, including a published product under supp/.
+    # An earlier processing stage can be the only FASTA at the top level.
+    available = {k[len(folder):]: (k[len(folder):], size, etag) for k, size, etag in keys}
+    genome = None
+    if name and "/" not in name and "\\" not in name and name not in (".", ".."):
+        genome = available.get(name + ".fasta.gz") or available.get("supp/" + name + ".fasta.gz")
+    genome = genome or _best(top, r"_HiC\.fasta\.gz$")
     gff = _best(top, r"\.gff3?\.gz$")
     protein = _best(top, r"protein[s]?.*\.fa(?:sta)?\.gz$")
-    layout = next((f for f in top if name and f[0] == name + ".assembly"), None) or _best(top, r"_HiC\.assembly$")
+    # A similarly named layout may describe the input draft. Only use an exact sibling.
+    stem = genome[0][:-len(".fasta.gz")] if genome[0] else ""
+    layout = available.get(stem + ".assembly") if stem else None
+    if stem.startswith("supp/"):
+        gff = available.get(stem + ".gff3.gz") or available.get(stem + ".gff.gz") or (None, None, None)
+        protein = _best([v for k, v in available.items() if k.startswith(stem + ".")],
+                        r"protein[s]?.*\.fa(?:sta)?\.gz$")
     notes = chrom.get("notes") or []
     karyotype = chrom.get("karyotype", "")
     url = lambda f: BUCKET + quote(folder + f[0]) if f and f[0] else ""
@@ -115,22 +126,32 @@ def catalog(client, limit=None, progress=None):
 def layout_lengths(text, gap=500):
     """Scaffold lengths from a Juicebox .assembly file, longest first.
 
-    Lines starting with '>' give contig name, index and length; the other lines
-    list each scaffold's contigs by signed index. DNA Zoo FASTAs join contigs
-    with 500 N gaps, which is what this adds back.
+    Each > line declares a component name, index and length. A signed path can
+    explicitly refer to a named hic_gap component many times. Each occurrence
+    already contributes its declared length. Only paths without gap components
+    use the legacy implicit gap between neighboring components.
     """
+    if "\x00" in text:
+        raise ValueError("binary data in layout")
     contig = {}
+    gaps = set()
     scaffolds = []
     for line in text.splitlines():
         if line.startswith(">"):
             fields = line[1:].split()
             if len(fields) != 3:
                 raise ValueError(f"not a Juicebox .assembly contig line: {line[:80]!r}")
-            contig[int(fields[1])] = int(fields[2])
+            index, length = int(fields[1]), int(fields[2])
+            if index <= 0 or length <= 0 or index in contig:
+                raise ValueError("invalid or repeated layout component")
+            contig[index] = length
+            if re.fullmatch(r"hic_gap(?:_\d+)?", fields[0], re.I):
+                gaps.add(index)
         elif line.strip():
             members = [abs(int(x)) for x in line.split()]
             missing = [m for m in members if m not in contig]
             if missing:
                 raise ValueError(f"layout names contig {missing[0]}, which it does not define")
-            scaffolds.append(sum(contig[m] for m in members) + gap * (len(members) - 1))
+            implicit = gap * (len(members) - 1) if gaps.isdisjoint(members) else 0
+            scaffolds.append(sum(contig[m] for m in members) + implicit)
     return sorted(scaffolds, reverse=True)
